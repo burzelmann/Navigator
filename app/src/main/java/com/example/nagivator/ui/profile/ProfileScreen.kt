@@ -73,6 +73,8 @@ fun ProfileScreen(
 ) {
     val settings by viewModel.settings.collectAsState()
     val learnedRoutes by viewModel.learnedRoutes.collectAsState()
+    val speedProfile by viewModel.speedProfile.collectAsState()
+    val tripLogCount by viewModel.tripLogCount.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val voiceGuidance = remember { CarVoiceGuidance.getInstance(context) }
@@ -82,6 +84,7 @@ fun ProfileScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTripLogCount()
                 if (reloadOnResume) {
                     reloadOnResume = false
                     voiceGuidance.reloadEngine()
@@ -615,6 +618,157 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Alle gelernten Strecken löschen")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Geschwindigkeitsprofil lernen (Auto) – Opt-in (Standard: Aus)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Geschwindigkeitsprofil lernen (Auto)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Lernt lokal deine typische Geschwindigkeit auf Autobahn, Landstraße und innerorts für genauere Ankunftszeiten (nur bei freier Fahrt, Standard: Aus).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.learnSpeedProfileEnabled,
+                        onCheckedChange = { viewModel.setLearnSpeedProfileEnabled(it) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Autobahn ~${speedProfile.motorwayKmh.toInt()} km/h • Landstraße ~${speedProfile.ruralKmh.toInt()} km/h • Innerorts ~${speedProfile.urbanKmh.toInt()} km/h",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (speedProfile.totalSamples > 0) {
+                        "${speedProfile.totalSamples} Messpunkte gespeichert"
+                    } else {
+                        "Richtwerte aktiv (noch keine persönlichen Messpunkte)"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (speedProfile.totalSamples > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.resetSpeedProfile()
+                            Toast.makeText(context, "Geschwindigkeitsprofil zurückgesetzt", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Geschwindigkeitsprofil zurücksetzen")
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Fahrten-Diagnose-Log – Opt-in (Standard: Aus)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Fahrten-Diagnose-Log",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Speichert lokal bis zu 5 Fahrten (Ankunftszeit-Verlauf, Neuberechnungen, Stau-Umleitungen) zur Fehleranalyse (Standard: Aus).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.tripDiagnosticLogEnabled,
+                        onCheckedChange = { viewModel.setTripDiagnosticLogEnabled(it) }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (tripLogCount == 1) {
+                        "1 Diagnose-Protokoll lokal gespeichert"
+                    } else {
+                        "$tripLogCount Diagnose-Protokolle lokal gespeichert"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (tripLogCount > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val text = viewModel.readLatestTripLog()
+                                if (text.isNullOrBlank()) {
+                                    Toast.makeText(context, "Kein Protokoll gefunden", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Nagivator Fahrten-Diagnose-Log")
+                                        putExtra(Intent.EXTRA_TEXT, text)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Protokoll teilen"))
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Teilen")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.deleteAllTripLogs()
+                                Toast.makeText(context, "Diagnose-Protokolle gelöscht", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Löschen")
+                        }
                     }
                 }
             }

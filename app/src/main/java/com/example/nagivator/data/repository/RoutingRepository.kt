@@ -377,7 +377,7 @@ class RoutingRepository {
                         )
                     }
 
-                RouteStep(
+                val baseStep = RouteStep(
                     instruction = maneuverName,
                     distanceMeters = step.distance,
                     durationSeconds = step.duration,
@@ -392,13 +392,23 @@ class RoutingRepository {
                     roundaboutExit = step.maneuver?.exit,
                     lanes = chosenLanes
                 )
+                val calibratedDuration = if (mode == TravelMode.CAR) {
+                    SpeedProfileRepository.calibrateStepDurationSeconds(
+                        step = baseStep,
+                        carTimeFactor = carSpeedPref.carTimeFactor
+                    )
+                } else {
+                    step.distance / footSpeedPref.footSpeedMps
+                }
+                baseStep.copy(durationSeconds = calibratedDuration)
             }
         }
 
         val calcDur = if (mode == TravelMode.FOOT) {
             osrmRoute.distance / footSpeedPref.footSpeedMps
         } else {
-            osrmRoute.duration * carSpeedPref.carTimeFactor
+            val stepSum = steps.sumOf { it.durationSeconds.coerceAtLeast(0.0) }
+            if (stepSum > 1.0) stepSum else osrmRoute.duration * carSpeedPref.carTimeFactor
         }
 
         return RouteResult(

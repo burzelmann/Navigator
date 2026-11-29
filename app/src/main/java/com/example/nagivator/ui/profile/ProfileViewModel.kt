@@ -7,22 +7,32 @@ import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.data.local.entity.LearnedRouteEntity
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.LearnedRouteRepository
+import com.example.nagivator.data.repository.LearnedSpeedProfile
 import com.example.nagivator.data.repository.MapColorScheme
+import com.example.nagivator.data.repository.SpeedProfileRepository
+import com.example.nagivator.data.repository.TripDiagnosticLogger
 import com.example.nagivator.data.repository.UserSettings
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.data.repository.VoiceSpeechRate
 import com.example.nagivator.domain.model.SpeedPreference
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class ProfileViewModel(application: Application) : AndroidViewModel(application) {
     val userSettingsRepository = UserSettingsRepository.getInstance(application)
     private val learnedRouteRepository = LearnedRouteRepository.getInstance(application)
+    private val speedProfileRepository = SpeedProfileRepository.getInstance(application)
+    private val tripLogger = TripDiagnosticLogger.getInstance(application)
     val settings: StateFlow<UserSettings> = userSettingsRepository.settings
     val learnedRoutes: StateFlow<List<LearnedRouteEntity>> = learnedRouteRepository.allLearnedRoutes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val speedProfile: StateFlow<LearnedSpeedProfile> = speedProfileRepository.profile
+    private val _tripLogCount = MutableStateFlow(tripLogger.listLogs().size)
+    val tripLogCount: StateFlow<Int> = _tripLogCount.asStateFlow()
 
     fun setFootSpeed(pref: SpeedPreference) {
         userSettingsRepository.setFootSpeed(pref)
@@ -70,6 +80,29 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun setOfflineModeEnabled(enabled: Boolean) {
         userSettingsRepository.setOfflineModeEnabled(enabled)
+    }
+
+    fun setLearnSpeedProfileEnabled(enabled: Boolean) {
+        userSettingsRepository.setLearnSpeedProfileEnabled(enabled)
+    }
+
+    fun resetSpeedProfile() {
+        speedProfileRepository.reset()
+    }
+
+    fun setTripDiagnosticLogEnabled(enabled: Boolean) {
+        userSettingsRepository.setTripDiagnosticLogEnabled(enabled)
+    }
+
+    fun refreshTripLogCount() {
+        _tripLogCount.value = tripLogger.listLogs().size
+    }
+
+    fun readLatestTripLog(): String? = tripLogger.readLatestLogText()
+
+    fun deleteAllTripLogs() {
+        tripLogger.deleteAllLogs()
+        _tripLogCount.value = 0
     }
 
     fun deleteLearnedRoute(id: Long) {

@@ -13,6 +13,7 @@ class NagivatorCarAppService : CarAppService() {
 
     override fun onCreateSession(): Session {
         OfflineRoutingRepository.init(applicationContext)
+        com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(applicationContext)
         return NagivatorCarSession()
     }
 }

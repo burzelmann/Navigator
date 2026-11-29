@@ -225,6 +225,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val phoneGuidanceEngine = com.example.nagivator.domain.TurnGuidanceEngine()
     private val phoneDeviationTracker = com.example.nagivator.domain.RouteDeviationTracker()
     private val learnedRouteRepository = LearnedRouteRepository.getInstance(application)
+    private val speedProfileRepository = com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(application)
+    private val tripLogger = com.example.nagivator.data.repository.TripDiagnosticLogger.getInstance(application)
     private val offlineSearchIndexRepository = OfflineSearchIndexRepository.getInstance(application)
     private val offlineRoutingRepository = com.example.nagivator.data.repository.OfflineRoutingRepository.getInstance(application)
     private val trafficRepository = com.example.nagivator.data.repository.TrafficRepository()
@@ -239,6 +241,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val route = state.activeRoute
         val steps = route.steps
         val currentIndex = state.currentRouteStepIndex
+
+        // Opt-in on-device speed learning during smartphone CAR navigation (when AA isn't active)
+        if (state.travelMode == TravelMode.CAR && !NavigationStateHolder.isCarNavigationActive) {
+            val activeStep = steps.getOrNull(currentIndex)
+            if (activeStep != null && currentLoc.speedMps > 0f) {
+                speedProfileRepository.recordLiveSpeedSample(activeStep, currentLoc.speedMps)
+            }
+        }
 
         if (state.travelMode == TravelMode.CAR &&
             userSettingsRepository.settings.value.learnPreferredRoutes &&
@@ -887,6 +897,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                             newRoute
                         }
                         NavigationStateHolder.startNavigation(finalRoute)
+                        if (!NavigationStateHolder.isCarNavigationActive) {
+                            tripLogger.startTrip("PHONE", finalRoute.totalDistanceMeters, finalRoute.totalDurationSeconds, finalRoute.steps.size)
+                        }
                         if (finalRoute.mode == TravelMode.CAR && userSettingsRepository.settings.value.learnPreferredRoutes) {
                             phoneDeviationTracker.startTrip(finalRoute)
                         } else {
@@ -921,6 +934,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
         activeRoute?.let {
             NavigationStateHolder.startNavigation(it)
+            if (!NavigationStateHolder.isCarNavigationActive) {
+                tripLogger.startTrip("PHONE", it.totalDistanceMeters, it.totalDurationSeconds, it.steps.size)
+            }
             recordRouteToHistory(it)
         }
         _uiState.update { 
@@ -1069,6 +1085,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         NavigationStateHolder.stopNavigation()
+        if (!NavigationStateHolder.isCarNavigationActive) {
+            tripLogger.endTrip("PHONE_STOPPED")
+        }
         _uiState.update { 
             it.copy(
                 isNavigating = false, 

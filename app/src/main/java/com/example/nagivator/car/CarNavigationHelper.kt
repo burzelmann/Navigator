@@ -130,6 +130,55 @@ object CarNavigationHelper {
     }
 
     /**
+     * Computes accurate, jump-free remaining travel time by accumulating [RouteStep.durationSeconds]
+     * backwards from the destination over [fallbackRemainingMeters] (the remaining road polyline distance).
+     *
+     * Because each step represents an actual road segment (urban, rural, motorway) with its own
+     * calibrated speed, this eliminates both linear-ratio ETA drift across city/motorway transitions
+     * and straight-line haversine underestimation on curved highways.
+     */
+    fun estimateRemainingSecondsBySteps(
+        route: RouteResult,
+        currentStepIndex: Int,
+        currentLoc: LocationPoint?,
+        fallbackRemainingMeters: Double
+    ): Double {
+        val steps = route.steps
+        if (steps.isEmpty()) return estimateRemainingSeconds(route, fallbackRemainingMeters)
+        val totalStepDur = steps.sumOf { it.durationSeconds.coerceAtLeast(0.0) }
+        val totalStepDist = steps.sumOf { it.distanceMeters.coerceAtLeast(0.0) }
+        if (totalStepDur <= 1.0 || totalStepDist <= 1.0) {
+            return estimateRemainingSeconds(route, fallbackRemainingMeters)
+        }
+
+        // Normalize remaining polyline distance into the step-distance coordinate frame
+        val routeDist = route.totalDistanceMeters.takeIf { it > 1.0 } ?: totalStepDist
+        var remainingDist = (fallbackRemainingMeters * (totalStepDist / routeDist))
+            .coerceIn(0.0, totalStepDist)
+
+        var remainingSec = 0.0
+        for (i in steps.lastIndex downTo 0) {
+            if (remainingDist <= 0.0) break
+            val step = steps[i]
+            val stepDist = step.distanceMeters.coerceAtLeast(0.0)
+            val stepDur = step.durationSeconds.coerceAtLeast(0.0)
+            if (stepDist <= 0.0) {
+                remainingSec += stepDur
+                continue
+            }
+            if (remainingDist >= stepDist) {
+                remainingSec += stepDur
+                remainingDist -= stepDist
+            } else {
+                remainingSec += stepDur * (remainingDist / stepDist)
+                remainingDist = 0.0
+            }
+        }
+
+        return remainingSec.coerceAtLeast(0.0)
+    }
+
+    /**
      * Formats a search result subtitle with straight-line distance (when GPS is available) and address.
      */
     fun formatSearchSubtitle(currentLoc: LocationPoint?, destination: LocationPoint): String {

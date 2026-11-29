@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OfflineRoutingRepository.init(applicationContext)
+        com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(applicationContext)
 
         enableEdgeToEdge()
         setContent {

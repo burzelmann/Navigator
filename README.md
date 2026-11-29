@@ -60,9 +60,11 @@
   - **Parkplatz automatisch merken:** Beim Beenden einer Autofahrt wird die letzte GPS-Position automatisch als blauer `P`-Pin auf der Karte gespeichert – mit Ein-Klick-Fußweg-Navigation **„Zum Auto zurück (Fußweg)“**.
   - Schnellsuchleiste im Favoriten-Tab mit Echtzeit-Filterung.
 
-- 👤 **Wissenschaftliches Nutzer-Profil:**
+- 👤 **Wissenschaftliches Nutzer-Profil & Realistische ETA:**
   - Konfigurierbare Gehgeschwindigkeiten (Langsam 3.3 km/h, Normal 4.5 km/h, Schnell 5.8 km/h) basierend auf biomechanischen Gangbild-Studien (*Bohannon 1997 / MUTCD*).
-  - Anpassbare Auto-Fahrgeschwindigkeiten.
+  - **Schrittgenaue Ankunftszeit (ETA) & Autobahn-Kalibrierung:** Summiert die echten verbleibenden Routenschritte statt linearer Durchschnittsrechnung (keine ETA-Sprünge beim Wechsel zwischen Stadt und Autobahn) und kalibriert deutsche Autobahnen standardmäßig auf realistische `120 km/h` Richtgeschwindigkeit.
+  - **Persönliches Geschwindigkeitsprofil lernen (Opt-in, Standard: Aus):** Lernt auf Wunsch rein lokal deine typische Freifahrt-Geschwindigkeit getrennt für *Autobahn*, *Landstraße* und *Innerorts* (Staus werden automatisch ignoriert) und passt die ETA-Berechnung damit an – jederzeit einsehbar und per 1-Tap zurücksetzbar.
+  - **Fahrten-Diagnose-Log (Opt-in, Standard: Aus):** Zeichnet auf Wunsch lokal bis zu 5 Fahrten (ETA-Verlauf, ETA-Sprünge, Neuberechnungen, Stau-Umleitungen) auf – direkt aus dem Profil teilbar und löschbar.
   - Dreifach-Toggle für Erscheinungsbild (*System*, *Immer hell*, *Immer dunkel*).
 
 - 🚗 **Android Auto Integration:**

@@ -48,6 +48,8 @@ data class UserSettings(
     val voiceName: String? = null,
     val voiceSpeechRate: VoiceSpeechRate = VoiceSpeechRate.NORMAL,
     val learnPreferredRoutes: Boolean = false,
+    val learnSpeedProfileEnabled: Boolean = false,
+    val tripDiagnosticLogEnabled: Boolean = false,
     val offlineModeEnabled: Boolean = false,
     val parkedCar: ParkedCarLocation? = null
 )
@@ -62,6 +64,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         prefs.registerOnSharedPreferenceChangeListener(this)
         NavigationStateHolder.setMuted(_settings.value.voiceMuted)
         isOfflineModeEnabled = _settings.value.offlineModeEnabled
+        isLearnSpeedProfileEnabled = _settings.value.learnSpeedProfileEnabled
+        isTripDiagnosticLogEnabled = _settings.value.tripDiagnosticLogEnabled
         applyMapLibreConnectivity(!_settings.value.offlineModeEnabled)
     }
 
@@ -70,6 +74,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         _settings.value = loaded
         NavigationStateHolder.setMuted(loaded.voiceMuted)
         isOfflineModeEnabled = loaded.offlineModeEnabled
+        isLearnSpeedProfileEnabled = loaded.learnSpeedProfileEnabled
+        isTripDiagnosticLogEnabled = loaded.tripDiagnosticLogEnabled
         applyMapLibreConnectivity(!loaded.offlineModeEnabled)
     }
 
@@ -85,6 +91,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val voiceName = prefs.getString("voice_name", null)?.takeIf { it.isNotBlank() }
         val voiceRateName = prefs.getString("voice_speech_rate", VoiceSpeechRate.NORMAL.name)
         val learnPreferredRoutes = prefs.getBoolean("learn_preferred_routes", false)
+        val learnSpeedProfileEnabled = prefs.getBoolean("learn_speed_profile_enabled", false)
+        val tripDiagnosticLogEnabled = prefs.getBoolean("trip_diagnostic_log_enabled", false)
         val offlineModeEnabled = prefs.getBoolean("offline_mode_enabled", false)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
@@ -143,6 +151,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             voiceName = voiceName,
             voiceSpeechRate = voiceRate,
             learnPreferredRoutes = learnPreferredRoutes,
+            learnSpeedProfileEnabled = learnSpeedProfileEnabled,
+            tripDiagnosticLogEnabled = tripDiagnosticLogEnabled,
             offlineModeEnabled = offlineModeEnabled,
             parkedCar = parkedCar
         )
@@ -207,6 +217,18 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         _settings.update { it.copy(learnPreferredRoutes = enabled) }
     }
 
+    fun setLearnSpeedProfileEnabled(enabled: Boolean) {
+        isLearnSpeedProfileEnabled = enabled
+        prefs.edit().putBoolean("learn_speed_profile_enabled", enabled).apply()
+        _settings.update { it.copy(learnSpeedProfileEnabled = enabled) }
+    }
+
+    fun setTripDiagnosticLogEnabled(enabled: Boolean) {
+        isTripDiagnosticLogEnabled = enabled
+        prefs.edit().putBoolean("trip_diagnostic_log_enabled", enabled).apply()
+        _settings.update { it.copy(tripDiagnosticLogEnabled = enabled) }
+    }
+
     fun setOfflineModeEnabled(enabled: Boolean) {
         isOfflineModeEnabled = enabled
         prefs.edit().putBoolean("offline_mode_enabled", enabled).apply()
@@ -247,6 +269,12 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
 
         @Volatile
         var isOfflineModeEnabled: Boolean = false
+
+        @Volatile
+        var isLearnSpeedProfileEnabled: Boolean = false
+
+        @Volatile
+        var isTripDiagnosticLogEnabled: Boolean = false
 
         fun applyMapLibreConnectivity(connected: Boolean) {
             runCatching {

@@ -1,0 +1,121 @@
+package com.example.nagivator.data.repository
+
+import android.content.Context
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Opt-in local trip diagnostic logger (disabled by default via `UserSettings.tripDiagnosticLogEnabled`).
+ * Keeps at most the last [MAX_LOG_FILES] trips in app-private storage (`filesDir/trip_diagnostics/`)
+ * so ETA jumps, reroutes, and online/offline switches can be inspected or shared after a drive.
+ */
+class TripDiagnosticLogger private constructor(private val appContext: Context) {
+
+    private val logDir: File get() = File(appContext.filesDir, "trip_diagnostics")
+    private var activeFile: File? = null
+    private var lastPeriodicLogMs = 0L
+    private var lastLoggedEtaMin: Int? = null
+
+    fun startTrip(sourceLabel: String, totalDistMeters: Double, totalDurSeconds: Double, stepCount: Int) {
+        if (!UserSettingsRepository.isTripDiagnosticLogEnabled) return
+        runCatching {
+            logDir.mkdirs()
+            pruneOldLogs()
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val file = File(logDir, "trip_$stamp.log")
+            activeFile = file
+            lastPeriodicLogMs = 0L
+            lastLoggedEtaMin = null
+            appendLine(
+                "START source=$sourceLabel dist=%.1fkm dur=%.1fmin steps=$stepCount offline=${UserSettingsRepository.isOfflineModeEnabled}"
+                    .format(Locale.US, totalDistMeters / 1000.0, totalDurSeconds / 60.0)
+            )
+        }
+    }
+
+    fun logEvent(category: String, details: String) {
+        if (!UserSettingsRepository.isTripDiagnosticLogEnabled) return
+        appendLine("$category $details")
+    }
+
+    /**
+     * Logs ETA snapshots every 60 seconds OR immediately whenever the predicted remaining time
+     * jumps by >= 2 minutes compared to the previous reading.
+     */
+    fun logEtaTick(
+        remainingDistMeters: Double,
+        remainingSeconds: Double,
+        speedKmh: Int,
+        stepIndex: Int,
+        totalSteps: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (!UserSettingsRepository.isTripDiagnosticLogEnabled) return
+        val remMin = (remainingSeconds / 60.0).toInt()
+        val prevMin = lastLoggedEtaMin
+        val isJump = prevMin != null && kotlin.math.abs(remMin - prevMin) >= 2
+        val isPeriodic = (nowMs - lastPeriodicLogMs) >= 60_000L
+
+        if (isJump || isPeriodic) {
+            lastPeriodicLogMs = nowMs
+            lastLoggedEtaMin = remMin
+            val tag = if (isJump) "ETA_JUMP" else "ETA_TICK"
+            appendLine(
+                "$tag remDist=%.1fkm remMin=$remMin speed=${speedKmh}km/h step=$stepIndex/$totalSteps"
+                    .format(Locale.US, remainingDistMeters / 1000.0)
+            )
+        }
+    }
+
+    fun endTrip(reason: String = "STOPPED") {
+        if (activeFile != null) {
+            appendLine("END reason=$reason")
+            activeFile = null
+            lastLoggedEtaMin = null
+        }
+    }
+
+    fun listLogs(): List<File> {
+        val files = logDir.listFiles { f -> f.isFile && f.name.endsWith(".log") } ?: return emptyList()
+        return files.sortedByDescending { it.lastModified() }
+    }
+
+    fun readLatestLogText(): String? {
+        return listLogs().firstOrNull()?.takeIf { it.exists() }?.readText()
+    }
+
+    fun deleteAllLogs() {
+        activeFile = null
+        logDir.listFiles()?.forEach { it.delete() }
+    }
+
+    private fun appendLine(message: String) {
+        val file = activeFile ?: return
+        runCatching {
+            val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+            file.appendText("[$ts] $message\n")
+        }
+    }
+
+    private fun pruneOldLogs() {
+        val existing = listLogs()
+        if (existing.size >= MAX_LOG_FILES) {
+            existing.drop(MAX_LOG_FILES - 1).forEach { it.delete() }
+        }
+    }
+
+    companion object {
+        private const val MAX_LOG_FILES = 5
+
+        @Volatile
+        private var INSTANCE: TripDiagnosticLogger? = null
+
+        fun getInstance(context: Context): TripDiagnosticLogger {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: TripDiagnosticLogger(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+}

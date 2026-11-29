@@ -54,6 +54,8 @@ class CarNavigationScreen(
     private val routingRepository = RoutingRepository()
     private val trafficRepository = TrafficRepository()
     private val learnedRouteRepository = LearnedRouteRepository.getInstance(carContext)
+    private val speedProfileRepository = com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(carContext)
+    private val tripLogger = com.example.nagivator.data.repository.TripDiagnosticLogger.getInstance(carContext)
     private val deviationTracker = RouteDeviationTracker()
 
     private var locationJob: Job? = null
@@ -81,6 +83,12 @@ class CarNavigationScreen(
         val initialRoute = NavigationStateHolder.activeRoute.value
         surfaceRenderer.updateRoute(initialRoute)
         if (initialRoute != null) {
+            tripLogger.startTrip(
+                sourceLabel = "AA",
+                totalDistMeters = initialRoute.totalDistanceMeters,
+                totalDurSeconds = initialRoute.totalDurationSeconds,
+                stepCount = initialRoute.steps.size
+            )
             if (UserSettingsRepository.getInstance(carContext).settings.value.learnPreferredRoutes) {
                 deviationTracker.startTrip(initialRoute)
             }
@@ -191,16 +199,20 @@ class CarNavigationScreen(
             listOf(start, dest)
         }
         try {
+            val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
             val result = routingRepository.getAlternativeRouteAvoiding(
                 waypoints = remainingWaypoints,
                 blockedPoint = LocationPoint(closure.latitude, closure.longitude),
-                mode = TravelMode.CAR
+                mode = TravelMode.CAR,
+                carSpeedPref = carPref
             )
             result.onSuccess { newRoute ->
                 if (!TrafficRepository.isPlausibleClosureDetour(newRoute.totalDistanceMeters, currentRoute.totalDistanceMeters)) {
+                    tripLogger.logEvent("CLOSURE_DETOUR_REJECTED", "road=${closure.roadId} origKm=${"%.1f".format(currentRoute.totalDistanceMeters / 1000.0)} detourKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)}")
                     CarToast.makeText(carContext, "Sperrung voraus – keine sinnvolle Umfahrung gefunden", CarToast.LENGTH_LONG).show()
                     return@onSuccess
                 }
+                tripLogger.logEvent("CLOSURE_REROUTE", "road=${closure.roadId} newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()}")
                 NavigationStateHolder.updateRoute(newRoute)
                 NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(newRoute.steps))
                 surfaceRenderer.updateRoute(newRoute)
@@ -270,9 +282,10 @@ class CarNavigationScreen(
             }
         }
 
-        // 3. Maneuver Step Progression & Voice Announcements
+        // 3. Maneuver Step Progression, Speed-Profile Learning & Voice Announcements
         if (steps.isNotEmpty() && currentIndex < steps.size && !hasArrived) {
             val currentStep = steps[currentIndex]
+            speedProfileRepository.recordLiveSpeedSample(currentStep, loc.speedMps)
             val maneuverLoc = currentStep.maneuverLocation
 
             if (maneuverLoc != null) {
@@ -339,8 +352,13 @@ class CarNavigationScreen(
             try {
                 val updatedWaypoints = currentRoute.waypoints.toMutableList()
                 updatedWaypoints[0] = currentLoc.copy(name = "Mein Standort")
+                val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
 
-                val result = routingRepository.getRoute(updatedWaypoints, TravelMode.CAR)
+                val result = routingRepository.getRoute(
+                    waypoints = updatedWaypoints,
+                    mode = TravelMode.CAR,
+                    carSpeedPref = carPref
+                )
                 result.onSuccess { newRoute ->
                     if (newRoute.isOfflineFallback && !currentRoute.isOfflineFallback) {
                         CarToast.makeText(
@@ -350,6 +368,10 @@ class CarNavigationScreen(
                         ).show()
                         return@onSuccess
                     }
+                    tripLogger.logEvent(
+                        "OFF_ROUTE_REROUTE",
+                        "newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()} steps=${newRoute.steps.size}"
+                    )
                     NavigationStateHolder.updateRoute(newRoute)
                     NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(newRoute.steps))
                     surfaceRenderer.updateRoute(newRoute)
@@ -417,7 +439,19 @@ class CarNavigationScreen(
         } else {
             route.totalDistanceMeters.coerceAtLeast(0.0)
         }
-        val remainingSeconds = CarNavigationHelper.estimateRemainingSeconds(route, remainingDistMeters)
+        val remainingSeconds = CarNavigationHelper.estimateRemainingSecondsBySteps(
+            route = route,
+            currentStepIndex = stepIndex,
+            currentLoc = currentLoc,
+            fallbackRemainingMeters = remainingDistMeters
+        )
+        tripLogger.logEtaTick(
+            remainingDistMeters = remainingDistMeters,
+            remainingSeconds = remainingSeconds,
+            speedKmh = ((currentLoc?.speedMps ?: 0f) * 3.6f).toInt(),
+            stepIndex = stepIndex,
+            totalSteps = route.steps.size
+        )
         val etaMillis = System.currentTimeMillis() + (remainingSeconds * 1000).toLong()
 
         val distObj = CarNavigationHelper.createCarDistance(remainingDistMeters)
@@ -516,6 +550,7 @@ class CarNavigationScreen(
     }
 
     private fun endNavigation() {
+        tripLogger.endTrip(if (hasArrived) "ARRIVED" else "USER_STOPPED")
         val currentLoc = NavigationStateHolder.currentLocation.value
         val activeRoute = NavigationStateHolder.activeRoute.value
         if (currentLoc != null) {

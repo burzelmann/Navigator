@@ -1,3 +1,1 @@
-• Globaler Online-/Offline-Schalter (Profil-Tab & Android Auto Optionen): Schaltet die App auf Wunsch vollständig offline – MapLibre, Suche, Routing, Verkehr und Tempolimit-Abfragen bauen keinerlei Internetverbindungen mehr auf.
-• Im Offline-Modus werden ohne Wartezeit ausschließlich heruntergeladene Karten, lokale Suchindizes und BRouter-Routing-Kacheln (.rd5) genutzt.
-• Dezentes Offline-Badge auf der Karte sowie Hinweis-Banner mit 1-Tap-Online-Schalter im Offline-Center.
+Realistischere Ankunftszeiten & Diagnose: Schrittgenaue, sprungfreie ETA-Berechnung in Android Auto inkl. 120 km/h Autobahn-Richtwert und konsistenter Fahrtempo-Übernahme beim Rerouting. Neu im Profil (beides opt-in, Standard Aus): persönliches Geschwindigkeitsprofil pro Straßentyp (Autobahn, Landstraße, Innerorts) lernen & zurücksetzen sowie lokales Fahrten-Diagnose-Log (bis zu 5 Fahrten, teil- & löschbar).
