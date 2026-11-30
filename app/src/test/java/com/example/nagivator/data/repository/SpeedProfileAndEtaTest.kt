@@ -138,4 +138,18 @@ class SpeedProfileAndEtaTest {
         assertEquals(2_100.0, stepBasedMidMotorway, 1.0)
         assertTrue("Old linear estimate had huge positive drift", linearAtMotorwayEntry > 3_950.0)
     }
+
+    @Test
+    fun `buildOsrmBearingsParam includes heading only for moving CAR trips with reliable bearing`() {
+        val movingStart = LocationPoint(51.73, 6.29, bearing = 142.4f, speedMps = 23.8f, bearingAccuracyDegrees = 10f)
+        val stationaryStart = LocationPoint(51.73, 6.29, bearing = 142f, speedMps = 0.5f)
+        val noisyStart = LocationPoint(51.73, 6.29, bearing = 142f, speedMps = 15f, bearingAccuracyDegrees = 80f)
+        val dest = LocationPoint(51.66, 6.28)
+
+        assertEquals("142,45;", RoutingRepository.buildOsrmBearingsParam(listOf(movingStart, dest), TravelMode.CAR))
+        assertEquals("142,45;;", RoutingRepository.buildOsrmBearingsParam(listOf(movingStart, dest, dest), TravelMode.CAR))
+        assertEquals(null, RoutingRepository.buildOsrmBearingsParam(listOf(movingStart, dest), TravelMode.FOOT))
+        assertEquals(null, RoutingRepository.buildOsrmBearingsParam(listOf(stationaryStart, dest), TravelMode.CAR))
+        assertEquals(null, RoutingRepository.buildOsrmBearingsParam(listOf(noisyStart, dest), TravelMode.CAR))
+    }
 }

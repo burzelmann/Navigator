@@ -761,6 +761,21 @@ fun ProfileScreen(
                         }
                         OutlinedButton(
                             onClick = {
+                                viewModel.exportLatestTripLogToDownloads()
+                                    .onSuccess { fileName ->
+                                        Toast.makeText(context, "In Downloads gespeichert: $fileName", Toast.LENGTH_LONG).show()
+                                    }
+                                    .onFailure { err ->
+                                        Toast.makeText(context, err.localizedMessage ?: "Export fehlgeschlagen", Toast.LENGTH_SHORT).show()
+                                    }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Downloads")
+                        }
+                        OutlinedButton(
+                            onClick = {
                                 viewModel.deleteAllTripLogs()
                                 Toast.makeText(context, "Diagnose-Protokolle gelöscht", Toast.LENGTH_SHORT).show()
                             },

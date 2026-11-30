@@ -84,6 +84,7 @@ interface RoutingApi {
         @Query("steps") steps: Boolean = true,
         @Query("alternatives") alternatives: Boolean = false,
         @Query("continue_straight") continueStraight: Boolean = false,
-        @Query("radiuses") radiuses: String? = null
+        @Query("radiuses") radiuses: String? = null,
+        @Query("bearings") bearings: String? = null
     ): OsrmResponse
 }

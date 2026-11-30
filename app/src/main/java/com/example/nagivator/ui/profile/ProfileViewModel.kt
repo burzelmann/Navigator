@@ -100,6 +100,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun readLatestTripLog(): String? = tripLogger.readLatestLogText()
 
+    fun exportLatestTripLogToDownloads(): Result<String> = tripLogger.exportLatestLogToDownloads()
+
     fun deleteAllTripLogs() {
         tripLogger.deleteAllLogs()
         _tripLogCount.value = 0

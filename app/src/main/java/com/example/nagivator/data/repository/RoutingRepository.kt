@@ -112,10 +112,12 @@ class RoutingRepository {
                 try {
                     val osrmProfile = if (mode == TravelMode.FOOT) "foot" else "driving"
                     val coordsStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
+                    val bearingsParam = buildOsrmBearingsParam(waypoints, mode)
 
-                    val response = routingApi.getRoute(
+                    val response = fetchOsrmWithBearingFallback(
                         profile = osrmProfile,
-                        coordinates = coordsStr
+                        coordinates = coordsStr,
+                        bearings = bearingsParam
                     )
                     val firstRoute = response.routes.firstOrNull()
                     if (firstRoute != null) {
@@ -171,10 +173,12 @@ class RoutingRepository {
                 try {
                     val osrmProfile = if (mode == TravelMode.FOOT) "foot" else "driving"
                     val coordsStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-                    val response = routingApi.getRoute(
+                    val bearingsParam = buildOsrmBearingsParam(waypoints, mode)
+                    val response = fetchOsrmWithBearingFallback(
                         profile = osrmProfile,
                         coordinates = coordsStr,
-                        alternatives = true
+                        alternatives = true,
+                        bearings = bearingsParam
                     )
                     val parsed = response.routes.map {
                         parseOsrmRoute(it, waypoints, mode, footSpeedPref, carSpeedPref)
@@ -278,10 +282,12 @@ class RoutingRepository {
             val coordsStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
 
             // 1. Try OSRM alternatives=true
-            val response = routingApi.getRoute(
+            val bearingsParam = buildOsrmBearingsParam(waypoints, mode)
+            val response = fetchOsrmWithBearingFallback(
                 profile = osrmProfile,
                 coordinates = coordsStr,
-                alternatives = true
+                alternatives = true,
+                bearings = bearingsParam
             )
             val parsedAlternatives = response.routes.map {
                 parseOsrmRoute(it, waypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
@@ -297,11 +303,44 @@ class RoutingRepository {
             val detourVia = computeDetourViaPoint(start, dest, blockedPoint)
             val detourWaypoints = listOf(start, detourVia, dest)
             val detourCoords = detourWaypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-            val detourResp = routingApi.getRoute(profile = osrmProfile, coordinates = detourCoords)
+            val detourResp = fetchOsrmWithBearingFallback(
+                profile = osrmProfile,
+                coordinates = detourCoords,
+                bearings = buildOsrmBearingsParam(detourWaypoints, mode)
+            )
             val detourRoute = detourResp.routes.firstOrNull()
                 ?: throw IllegalStateException("Keine Ausweichroute verfügbar")
             parseOsrmRoute(detourRoute, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
         }
+    }
+
+    private suspend fun fetchOsrmWithBearingFallback(
+        profile: String,
+        coordinates: String,
+        alternatives: Boolean = false,
+        continueStraight: Boolean = false,
+        bearings: String? = null
+    ): com.example.nagivator.data.remote.OsrmResponse {
+        if (bearings != null) {
+            val withBearing = runCatching {
+                routingApi.getRoute(
+                    profile = profile,
+                    coordinates = coordinates,
+                    alternatives = alternatives,
+                    continueStraight = continueStraight,
+                    bearings = bearings
+                )
+            }.getOrNull()
+            if (withBearing != null && withBearing.routes.isNotEmpty()) {
+                return withBearing
+            }
+        }
+        return routingApi.getRoute(
+            profile = profile,
+            coordinates = coordinates,
+            alternatives = alternatives,
+            continueStraight = continueStraight
+        )
     }
 
     private fun parseOsrmRoute(
@@ -436,6 +475,30 @@ class RoutingRepository {
         ): Boolean {
             if (fastestStandardDistanceMeters <= 0.0) return true
             return learnedDistanceMeters <= fastestStandardDistanceMeters * 1.45
+        }
+
+        /**
+         * Builds an OSRM `bearings` query parameter (e.g. `"142,45;"`) when starting or rerouting
+         * a CAR trip while already moving (>= 10 km/h) with a reliable GPS heading, preventing OSRM
+         * from snapping to the opposite carriageway or triggering U-turn loops.
+         */
+        fun buildOsrmBearingsParam(
+            waypoints: List<LocationPoint>,
+            mode: TravelMode,
+            minSpeedMps: Float = 2.8f,
+            maxBearingAccuracyDeg: Float = 45f,
+            toleranceDeg: Int = 45
+        ): String? {
+            if (mode != TravelMode.CAR || waypoints.size < 2) return null
+            val start = waypoints.first()
+            if (start.speedMps < minSpeedMps) return null
+            val acc = start.bearingAccuracyDegrees
+            if (acc != null && acc > maxBearingAccuracyDeg) return null
+            if (!start.bearing.isFinite()) return null
+
+            val normalized = ((kotlin.math.round(start.bearing).toInt() % 360) + 360) % 360
+            val suffix = ";".repeat(waypoints.size - 1)
+            return "$normalized,$toleranceDeg$suffix"
         }
 
         fun selectRouteAvoidingPoint(

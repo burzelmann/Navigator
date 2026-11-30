@@ -1,10 +1,15 @@
 package com.example.nagivator.data.repository
 
+import android.content.ContentValues
 import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Opt-in local trip diagnostic logger (disabled by default via `UserSettings.tripDiagnosticLogEnabled`).
@@ -53,7 +58,7 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
         nowMs: Long = System.currentTimeMillis()
     ) {
         if (!UserSettingsRepository.isTripDiagnosticLogEnabled) return
-        val remMin = (remainingSeconds / 60.0).toInt()
+        val remMin = (remainingSeconds / 60.0).roundToInt()
         val prevMin = lastLoggedEtaMin
         val isJump = prevMin != null && kotlin.math.abs(remMin - prevMin) >= 2
         val isPeriodic = (nowMs - lastPeriodicLogMs) >= 60_000L
@@ -84,6 +89,38 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
 
     fun readLatestLogText(): String? {
         return listLogs().firstOrNull()?.takeIf { it.exists() }?.readText()
+    }
+
+    /**
+     * Exports the latest diagnostic log file into the public Downloads folder
+     * (`Downloads/nagivator_trip_YYYYMMDD_HHmmss.txt`) using MediaStore on API 29+
+     * (no storage permission required). Returns the exported filename on success.
+     */
+    fun exportLatestLogToDownloads(): Result<String> = runCatching {
+        val text = readLatestLogText()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Kein Protokoll vorhanden")
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "nagivator_trip_$stamp.txt"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            }
+            val resolver = appContext.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Downloads-Eintrag konnte nicht erstellt werden")
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(text.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("Ausgabestrom konnte nicht geöffnet werden")
+        } else {
+            @Suppress("DEPRECATION")
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            downloadsDir.mkdirs()
+            File(downloadsDir, fileName).writeText(text, Charsets.UTF_8)
+        }
+        fileName
     }
 
     fun deleteAllLogs() {
