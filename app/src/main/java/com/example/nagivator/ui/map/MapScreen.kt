@@ -6,6 +6,19 @@ import android.view.WindowManager
 import com.example.nagivator.domain.model.TravelMode
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -20,9 +33,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -223,70 +239,99 @@ fun MapScreen(
             ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 6.dp,
                     shadowElevation = 8.dp
                 ) {
-                    TextField(
-                        value = searchQuery,
-                        onValueChange = {
-                            searchQuery = it
-                            if (it.length >= 3) {
-                                viewModel.search(it)
-                                isSearchActive = true
-                            } else {
-                                isSearchActive = false
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = {
-                            Text(
-                                "Ort oder Adresse suchen...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Suchen",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        trailingIcon = {
-                            if (uiState.isSearching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .padding(8.dp)
-                                        .height(20.dp)
-                                        .width(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = {
-                                    searchQuery = ""
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = {
+                                searchQuery = it
+                                val trimmed = it.trim()
+                                if (trimmed.length >= 3) {
+                                    viewModel.search(trimmed)
+                                    isSearchActive = true
+                                } else {
                                     isSearchActive = false
                                     viewModel.search("")
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Clear,
-                                        contentDescription = "Löschen",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
-                            }
-                        },
-                        singleLine = true,
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            placeholder = {
+                                Text(
+                                    "Ort oder Adresse suchen...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Suchen",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            trailingIcon = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (uiState.isSearching) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .padding(end = if (searchQuery.isNotEmpty()) 4.dp else 12.dp)
+                                                .size(20.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = {
+                                            searchQuery = ""
+                                            isSearchActive = false
+                                            viewModel.search("")
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Löschen",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    val trimmed = searchQuery.trim()
+                                    if (trimmed.length >= 3) {
+                                        isSearchActive = true
+                                        viewModel.search(trimmed, immediate = true)
+                                    }
+                                }
+                            ),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            )
                         )
-                    )
+                        AnimatedVisibility(
+                            visible = uiState.isSearching,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            )
+                        }
+                    }
                 }
 
                 // Offline Mode Indicator Badge
@@ -310,60 +355,107 @@ fun MapScreen(
                     }
                 }
 
-                // Search Results Dropdown
-                if (isSearchActive && uiState.searchResults.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 8.dp,
-                        shadowElevation = 10.dp
-                    ) {
-                        LazyColumn(modifier = Modifier.height(220.dp)) {
-                            items(uiState.searchResults) { point ->
-                                ListItem(
-                                    headlineContent = {
-                                        Text(
-                                            point.name,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                    },
-                                    supportingContent = {
-                                        if (point.address.isNotBlank()) {
-                                            Text(
-                                                point.address,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                // Search Results / Loading / Empty-State Dropdown
+                AnimatedVisibility(
+                    visible = isSearchActive && (uiState.isSearching || uiState.searchResults.isNotEmpty() || uiState.hasSearched),
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Column {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 8.dp,
+                            shadowElevation = 10.dp
+                        ) {
+                            when {
+                                uiState.isSearching && uiState.searchResults.isEmpty() -> {
+                                    SearchLoadingPlaceholder(
+                                        query = searchQuery.trim(),
+                                        isOffline = userSettings.offlineModeEnabled
+                                    )
+                                }
+                                uiState.searchResults.isNotEmpty() -> {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        if (uiState.isSearching) {
+                                            LinearProgressIndicator(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(2.dp),
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                    },
-                                    leadingContent = {
-                                        Icon(
-                                            imageVector = Icons.Default.Place,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    },
-                                    colors = ListItemDefaults.colors(
-                                        containerColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier.clickable {
-                                        if (uiState.isRoutePlanningMode) {
-                                            viewModel.addWaypoint(LocationPoint(point.latitude, point.longitude, point.name))
-                                        } else {
-                                            val dummyPoi = PoiEntity(
-                                                title = point.name,
-                                                description = point.address,
-                                                latitude = point.latitude,
-                                                longitude = point.longitude
-                                            )
-                                            viewModel.selectPoi(dummyPoi)
+                                        LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
+                                            items(uiState.searchResults) { point ->
+                                                ListItem(
+                                                    headlineContent = {
+                                                        Text(
+                                                            point.name,
+                                                            style = MaterialTheme.typography.titleMedium
+                                                        )
+                                                    },
+                                                    supportingContent = {
+                                                        if (point.address.isNotBlank()) {
+                                                            Text(
+                                                                point.address,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    },
+                                                    leadingContent = {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Place,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    colors = ListItemDefaults.colors(
+                                                        containerColor = Color.Transparent
+                                                    ),
+                                                    modifier = Modifier.clickable {
+                                                        if (uiState.isRoutePlanningMode) {
+                                                            viewModel.addWaypoint(LocationPoint(point.latitude, point.longitude, point.name))
+                                                        } else {
+                                                            val dummyPoi = PoiEntity(
+                                                                title = point.name,
+                                                                description = point.address,
+                                                                latitude = point.latitude,
+                                                                longitude = point.longitude
+                                                            )
+                                                            viewModel.selectPoi(dummyPoi)
+                                                        }
+                                                        isSearchActive = false
+                                                        searchQuery = ""
+                                                        viewModel.search("")
+                                                    }
+                                                )
+                                            }
                                         }
-                                        isSearchActive = false
-                                        searchQuery = ""
                                     }
-                                )
+                                }
+                                else -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            text = "Keine Orte für \"${searchQuery.trim()}\" gefunden",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -803,6 +895,86 @@ fun MapScreen(
                 shape = RoundedCornerShape(28.dp),
                 containerColor = MaterialTheme.colorScheme.surface
             )
+        }
+    }
+}
+
+@Composable
+private fun SearchLoadingPlaceholder(
+    query: String,
+    isOffline: Boolean
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "search_shimmer")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.65f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shimmer_alpha"
+    )
+    val shimmerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulseAlpha)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.2.dp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = if (isOffline) {
+                    "Suche lokal nach \"$query\"…"
+                } else {
+                    "Suche nach \"$query\"…"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        val widths = listOf(0.68f, 0.54f, 0.62f)
+        widths.forEach { titleFraction ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(shimmerColor)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleFraction)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(shimmerColor)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(titleFraction * 0.72f)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(shimmerColor.copy(alpha = pulseAlpha * 0.75f))
+                    )
+                }
+            }
         }
     }
 }

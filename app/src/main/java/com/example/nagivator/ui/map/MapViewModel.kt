@@ -71,6 +71,7 @@ data class MapUiState(
     val travelMode: TravelMode = TravelMode.FOOT,
     val searchResults: List<LocationPoint> = emptyList(),
     val isSearching: Boolean = false,
+    val hasSearched: Boolean = false,
     val isCalculatingRoute: Boolean = false,
     val routeError: String? = null,
     val isNavigating: Boolean = false,
@@ -595,68 +596,80 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     private var searchJob: Job? = null
 
-    fun search(query: String) {
+    fun search(query: String, immediate: Boolean = false) {
         searchJob?.cancel()
-        if (query.isBlank() || query.length < 3) {
-            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false) }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || trimmed.length < 3) {
+            _uiState.update { it.copy(searchResults = emptyList(), isSearching = false, hasSearched = false) }
             return
         }
 
         searchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearching = true) }
-            delay(350)
+            _uiState.update { it.copy(isSearching = true, hasSearched = false) }
+            if (!immediate) {
+                delay(350)
+            }
             val loc = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value
             val result = routingRepository.searchPlaces(
-                query = query,
+                query = trimmed,
                 biasLat = loc?.latitude,
                 biasLon = loc?.longitude
             )
-            result.onSuccess { places ->
-                _uiState.update { it.copy(searchResults = places, isSearching = false) }
-            }.onFailure {
-                // Offline fallback: match local POIs/favorites and recent trip destinations
-                val localPoiMatches = pois.value
-                    .filter {
-                        it.displayTitle.contains(query, ignoreCase = true) ||
-                            it.description.contains(query, ignoreCase = true)
-                    }
-                    .map {
-                        LocationPoint(
-                            latitude = it.latitude,
-                            longitude = it.longitude,
-                            name = it.displayTitle,
-                            address = "Offline-Favorit • ${it.description}".trimEnd(' ', '•')
-                        )
-                    }
-                val localTripMatches = tripHistoryRepository.recentTripsOnce(50)
-                    .filter { it.destinationName.contains(query, ignoreCase = true) }
-                    .distinctBy { it.destinationName.lowercase() }
-                    .map {
-                        LocationPoint(
-                            latitude = it.destinationLatitude,
-                            longitude = it.destinationLongitude,
-                            name = it.destinationName,
-                            address = "Offline-Verlauf"
-                        )
-                    }
-                val offlineIndexMatches = runCatching {
-                    offlineSearchIndexRepository.searchOffline(
-                        query = query,
-                        biasLat = loc?.latitude,
-                        biasLon = loc?.longitude,
-                        limit = 8
-                    )
-                }.getOrDefault(emptyList())
-                val combined = (localPoiMatches + localTripMatches + offlineIndexMatches)
-                    .distinctBy { "${it.name.lowercase()}|${it.address.lowercase()}" }
-                    .take(8)
-                _uiState.update {
-                    it.copy(
-                        searchResults = combined,
-                        isSearching = false,
-                        routeError = if (combined.isEmpty()) "Kein Internet – keine lokalen Treffer für \"$query\"" else null
+            val onlinePlaces = result.getOrNull().orEmpty()
+            if (onlinePlaces.isNotEmpty()) {
+                _uiState.update { it.copy(searchResults = onlinePlaces, isSearching = false, hasSearched = true) }
+                return@launch
+            }
+
+            // Local fallback: match local POIs/favorites, recent trip destinations & offline search index
+            val localPoiMatches = pois.value
+                .filter {
+                    it.displayTitle.contains(trimmed, ignoreCase = true) ||
+                        it.description.contains(trimmed, ignoreCase = true)
+                }
+                .map {
+                    LocationPoint(
+                        latitude = it.latitude,
+                        longitude = it.longitude,
+                        name = it.displayTitle,
+                        address = "Offline-Favorit • ${it.description}".trimEnd(' ', '•')
                     )
                 }
+            val localTripMatches = tripHistoryRepository.recentTripsOnce(50)
+                .filter { it.destinationName.contains(trimmed, ignoreCase = true) }
+                .distinctBy { it.destinationName.lowercase() }
+                .map {
+                    LocationPoint(
+                        latitude = it.destinationLatitude,
+                        longitude = it.destinationLongitude,
+                        name = it.destinationName,
+                        address = "Offline-Verlauf"
+                    )
+                }
+            val offlineIndexMatches = runCatching {
+                offlineSearchIndexRepository.searchOffline(
+                    query = trimmed,
+                    biasLat = loc?.latitude,
+                    biasLon = loc?.longitude,
+                    limit = 8
+                )
+            }.getOrDefault(emptyList())
+            val combined = (localPoiMatches + localTripMatches + offlineIndexMatches)
+                .distinctBy { "${it.name.lowercase()}|${it.address.lowercase()}" }
+                .take(8)
+            _uiState.update {
+                it.copy(
+                    searchResults = combined,
+                    isSearching = false,
+                    hasSearched = true,
+                    routeError = if (combined.isEmpty() && result.isFailure) {
+                        if (UserSettingsRepository.isOfflineModeEnabled) {
+                            "Offline-Modus – keine lokalen Treffer für \"$trimmed\""
+                        } else {
+                            "Kein Internet – keine lokalen Treffer für \"$trimmed\""
+                        }
+                    } else null
+                )
             }
         }
     }
