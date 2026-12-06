@@ -498,30 +498,31 @@ class CarNavigationScreen(
             navManager.updateTrip(trip)
         } catch (_: Exception) {}
 
-        // Action Strip
-        val isMuted = NavigationStateHolder.isMuted.value
+        // Action Strip (constant labels with clear active/inactive icon & accent tint)
+        val isSoundEnabled = !NavigationStateHolder.isMuted.value
+        val isHeadingUp = surfaceRenderer.getPerspective() == MapPerspective.HEADING_UP
         val actionStrip = ActionStrip.Builder()
             .addAction(
-                Action.Builder()
-                    .setTitle(if (isMuted) "Ton an" else "Stumm")
-                    .setOnClickListener {
-                        val nextMuted = !NavigationStateHolder.isMuted.value
-                        UserSettingsRepository.getInstance(carContext).setVoiceMuted(nextMuted)
-                        voiceGuidance.setMuted(nextMuted)
-                        invalidate()
-                    }
-                    .build()
+                com.example.nagivator.car.CarToggleActionHelper.buildSoundToggleAction(
+                    carContext = carContext,
+                    isSoundEnabled = isSoundEnabled,
+                    includeTitle = true
+                ) {
+                    val nextMuted = !NavigationStateHolder.isMuted.value
+                    UserSettingsRepository.getInstance(carContext).setVoiceMuted(nextMuted)
+                    voiceGuidance.setMuted(nextMuted)
+                    invalidate()
+                }
             )
             .addAction(
-                Action.Builder()
-                    .setTitle(
-                        if (surfaceRenderer.getPerspective() == MapPerspective.HEADING_UP) "Norden" else "Fahrt"
-                    )
-                    .setOnClickListener {
-                        surfaceRenderer.togglePerspective()
-                        invalidate()
-                    }
-                    .build()
+                com.example.nagivator.car.CarToggleActionHelper.buildMapModeToggleAction(
+                    carContext = carContext,
+                    isHeadingUp = isHeadingUp,
+                    includeTitle = true
+                ) {
+                    surfaceRenderer.togglePerspective()
+                    invalidate()
+                }
             )
             .addAction(
                 Action.Builder()

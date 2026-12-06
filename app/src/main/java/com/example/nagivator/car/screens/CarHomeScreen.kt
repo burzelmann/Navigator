@@ -146,19 +146,17 @@ class CarHomeScreen(carContext: CarContext) : Screen(carContext), DefaultLifecyc
                 .addAction(settingsAction)
                 .build()
 
+            val isHeadingUp = surfaceRenderer.getPerspective() == com.example.nagivator.car.surface.MapPerspective.HEADING_UP
             val mapActionStrip = ActionStrip.Builder()
                 .addAction(
-                    Action.Builder()
-                        .setIcon(
-                            CarIcon.Builder(
-                                IconCompat.createWithResource(carContext, R.drawable.ic_explore)
-                            ).build()
-                        )
-                        .setOnClickListener {
-                            surfaceRenderer.togglePerspective()
-                            invalidate()
-                        }
-                        .build()
+                    com.example.nagivator.car.CarToggleActionHelper.buildMapModeToggleAction(
+                        carContext = carContext,
+                        isHeadingUp = isHeadingUp,
+                        includeTitle = false
+                    ) {
+                        surfaceRenderer.togglePerspective()
+                        invalidate()
+                    }
                 )
                 .addAction(
                     Action.Builder()
