@@ -613,6 +613,21 @@ fun ProfileScreen(
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
+                    val hasUnconfirmed = learnedRoutes.any {
+                        it.confirmationCount < com.example.nagivator.data.repository.LearnedRouteRepository.CONFIRMATION_THRESHOLD
+                    }
+                    if (hasUnconfirmed) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.deleteUnconfirmedLearnedRoutes()
+                                Toast.makeText(context, "Unbestätigte Strecken aufgeräumt", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Unbestätigte (1–2/3) aufräumen")
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
                     OutlinedButton(
                         onClick = { viewModel.deleteAllLearnedRoutes() },
                         modifier = Modifier.fillMaxWidth()

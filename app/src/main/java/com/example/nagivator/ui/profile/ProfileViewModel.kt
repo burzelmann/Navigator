@@ -34,6 +34,12 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val _tripLogCount = MutableStateFlow(tripLogger.listLogs().size)
     val tripLogCount: StateFlow<Int> = _tripLogCount.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            runCatching { learnedRouteRepository.cleanupAndBackfillExisting() }
+        }
+    }
+
     fun setFootSpeed(pref: SpeedPreference) {
         userSettingsRepository.setFootSpeed(pref)
     }
@@ -110,6 +116,12 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     fun deleteLearnedRoute(id: Long) {
         viewModelScope.launch {
             learnedRouteRepository.deleteById(id)
+        }
+    }
+
+    fun deleteUnconfirmedLearnedRoutes() {
+        viewModelScope.launch {
+            learnedRouteRepository.deleteUnconfirmed()
         }
     }
 

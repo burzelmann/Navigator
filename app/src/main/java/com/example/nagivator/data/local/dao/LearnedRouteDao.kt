@@ -28,6 +28,9 @@ interface LearnedRouteDao {
     @Query("DELETE FROM learned_routes WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("DELETE FROM learned_routes WHERE confirmationCount < :threshold")
+    suspend fun deleteUnconfirmed(threshold: Int)
+
     @Query("DELETE FROM learned_routes")
     suspend fun deleteAll()
 }
