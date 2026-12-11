@@ -518,6 +518,8 @@ fun MapScreen(
                 RoutePlannerCard(
                     waypoints = uiState.plannedWaypoints,
                     route = uiState.activeRoute,
+                    routeWeather = uiState.routeWeather,
+                    isLoadingRouteWeather = uiState.isLoadingRouteWeather,
                     currentTravelMode = uiState.travelMode,
                     isCalculatingRoute = uiState.isCalculatingRoute,
                     isMinimized = uiState.isRoutePlannerMinimized,
@@ -538,6 +540,8 @@ fun MapScreen(
                 RouteCard(
                     route = uiState.activeRoute!!,
                     alternativeRoutes = uiState.alternativeRoutes,
+                    routeWeather = uiState.routeWeather,
+                    isLoadingRouteWeather = uiState.isLoadingRouteWeather,
                     selectedPoi = uiState.selectedPoi,
                     currentTravelMode = uiState.travelMode,
                     isNavigating = uiState.isNavigating,

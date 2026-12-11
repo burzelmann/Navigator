@@ -68,6 +68,8 @@ data class MapUiState(
     val selectedPoi: PoiEntity? = null,
     val activeRoute: RouteResult? = null,
     val alternativeRoutes: List<RouteResult> = emptyList(),
+    val routeWeather: com.example.nagivator.domain.model.RouteWeatherForecast? = null,
+    val isLoadingRouteWeather: Boolean = false,
     val travelMode: TravelMode = TravelMode.FOOT,
     val searchResults: List<LocationPoint> = emptyList(),
     val isSearching: Boolean = false,
@@ -231,6 +233,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val offlineSearchIndexRepository = OfflineSearchIndexRepository.getInstance(application)
     private val offlineRoutingRepository = com.example.nagivator.data.repository.OfflineRoutingRepository.getInstance(application)
     private val trafficRepository = com.example.nagivator.data.repository.TrafficRepository()
+    private val routeWeatherRepository = com.example.nagivator.data.repository.RouteWeatherRepository()
+    private var routeWeatherJob: Job? = null
     private val voiceGuidance = CarVoiceGuidance.getInstance(application)
     private var phoneTrafficJob: Job? = null
     private val announcedPhoneTrafficIds = mutableSetOf<String>()
@@ -435,6 +439,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exitRoutePlanningMode() {
+        routeWeatherJob?.cancel()
         _uiState.update {
             it.copy(
                 isRoutePlanningMode = false,
@@ -442,6 +447,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 plannedWaypoints = emptyList(),
                 loadedSavedRoute = null,
                 activeRoute = null,
+                routeWeather = null,
+                isLoadingRouteWeather = false,
                 isNavigating = false
             )
         }
@@ -514,6 +521,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         isCalculatingRoute = false
                     )
                 }
+                refreshRouteWeatherForRoute(route)
             }.onFailure { error ->
                 _uiState.update {
                     it.copy(
@@ -571,18 +579,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 learnedPreference = learnedPref
             )
             result.onSuccess { routes ->
+                val primary = routes.firstOrNull()
                 _uiState.update {
                     it.copy(
-                        activeRoute = routes.firstOrNull(),
+                        activeRoute = primary,
                         alternativeRoutes = routes,
                         isCalculatingRoute = false
                     )
                 }
+                refreshRouteWeatherForRoute(primary)
             }.onFailure { error ->
+                routeWeatherJob?.cancel()
                 _uiState.update {
                     it.copy(
                         isCalculatingRoute = false,
                         alternativeRoutes = emptyList(),
+                        routeWeather = null,
+                        isLoadingRouteWeather = false,
                         routeError = error.localizedMessage ?: "Routenberechnung fehlgeschlagen"
                     )
                 }
@@ -592,6 +605,24 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectAlternativeRoute(route: RouteResult) {
         _uiState.update { it.copy(activeRoute = route) }
+        refreshRouteWeatherForRoute(route)
+    }
+
+    private fun refreshRouteWeatherForRoute(route: RouteResult?) {
+        routeWeatherJob?.cancel()
+        if (route == null ||
+            UserSettingsRepository.isOfflineModeEnabled ||
+            !com.example.nagivator.domain.RouteWeatherSampler.shouldFetchWeather(route)
+        ) {
+            _uiState.update { it.copy(routeWeather = null, isLoadingRouteWeather = false) }
+            return
+        }
+
+        routeWeatherJob = viewModelScope.launch {
+            _uiState.update { it.copy(routeWeather = null, isLoadingRouteWeather = true) }
+            val forecast = routeWeatherRepository.fetchRouteWeather(route).getOrNull()
+            _uiState.update { it.copy(routeWeather = forecast, isLoadingRouteWeather = false) }
+        }
     }
 
     private var searchJob: Job? = null
@@ -852,6 +883,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                                 isCalculatingRoute = false
                             )
                         }
+                        refreshRouteWeatherForRoute(route)
                     }.onFailure { error ->
                         _uiState.update {
                             it.copy(
@@ -1098,6 +1130,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         NavigationStateHolder.stopNavigation()
+        routeWeatherJob?.cancel()
         if (!NavigationStateHolder.isCarNavigationActive) {
             tripLogger.endTrip("PHONE_STOPPED")
         }
@@ -1106,6 +1139,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 isNavigating = false, 
                 activeRoute = null, 
                 alternativeRoutes = emptyList(),
+                routeWeather = null,
+                isLoadingRouteWeather = false,
                 selectedPoi = null,
                 plannedWaypoints = emptyList(),
                 isRoutePlanningMode = false

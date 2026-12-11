@@ -44,13 +44,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.RouteResult
+import com.example.nagivator.domain.model.RouteWeatherForecast
 import com.example.nagivator.domain.model.TravelMode
 import com.example.nagivator.ui.components.ElevationProfileView
+import com.example.nagivator.ui.components.RouteWeatherStrip
 
 @Composable
 fun RoutePlannerCard(
     waypoints: List<LocationPoint>,
     route: RouteResult?,
+    routeWeather: RouteWeatherForecast? = null,
+    isLoadingRouteWeather: Boolean = false,
     currentTravelMode: TravelMode,
     isCalculatingRoute: Boolean,
     isMinimized: Boolean,
@@ -236,6 +240,14 @@ fun RoutePlannerCard(
                         if (route.elevationPoints.size >= 2) {
                             ElevationProfileView(
                                 elevationPoints = route.elevationPoints,
+                                modifier = Modifier.padding(bottom = 12.dp)
+                            )
+                        }
+
+                        if (isLoadingRouteWeather || routeWeather != null) {
+                            RouteWeatherStrip(
+                                forecast = routeWeather,
+                                isLoading = isLoadingRouteWeather,
                                 modifier = Modifier.padding(bottom = 12.dp)
                             )
                         }

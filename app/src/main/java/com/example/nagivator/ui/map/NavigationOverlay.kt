@@ -54,7 +54,9 @@ import com.example.nagivator.domain.model.TravelMode
 
 import androidx.compose.material3.CircularProgressIndicator
 import com.example.nagivator.domain.model.PoiIconRegistry
+import com.example.nagivator.domain.model.RouteWeatherForecast
 import com.example.nagivator.ui.components.ElevationProfileView
+import com.example.nagivator.ui.components.RouteWeatherStrip
 
 @Composable
 fun PoiDetailsCard(
@@ -231,6 +233,8 @@ fun PoiDetailsCard(
 fun RouteCard(
     route: RouteResult,
     alternativeRoutes: List<RouteResult> = emptyList(),
+    routeWeather: RouteWeatherForecast? = null,
+    isLoadingRouteWeather: Boolean = false,
     selectedPoi: PoiEntity?,
     currentTravelMode: TravelMode,
     isNavigating: Boolean,
@@ -391,6 +395,16 @@ fun RouteCard(
                 Spacer(modifier = Modifier.height(12.dp))
                 ElevationProfileView(
                     elevationPoints = route.elevationPoints,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Long-distance Route Weather (>= 100 km, preview only)
+            if (!isNavigating && (isLoadingRouteWeather || routeWeather != null)) {
+                Spacer(modifier = Modifier.height(12.dp))
+                RouteWeatherStrip(
+                    forecast = routeWeather,
+                    isLoading = isLoadingRouteWeather,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

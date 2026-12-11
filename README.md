@@ -42,9 +42,9 @@
   - Kamera-Folgemodus mit enger Zoomstufe (17.5) und Umschaltung auf Gesamtrouten-Übersicht.
   - **Aktivierter Bildschirm-Timeout-Schutz (`FLAG_KEEP_SCREEN_ON`)** während aktiver Navigation.
 
-- 📊 **Höhenmeter & Höhenprofil:**
-  - Exakte Auswertung von Gesamtaufstieg und Gesamtabstieg (`↗ 120m  ↘ 85m`).
-  - Interaktives, kompaktes Höhenprofil-Diagramm im Routenplaner.
+- 📊 **Höhenmeter, Höhenprofil & Langstrecken-Routenwetter:**
+  - Exakte Auswertung von Gesamtaufstieg und Gesamtabstieg (`↗ 120m  ↘ 85m`) mit kompaktem Höhenprofil-Diagramm.
+  - **Routenwetter ab 100 km (`RouteWeatherRepository` / Open-Meteo DWD ICON):** Bei der Smartphone-Routenplanung ab `100 km` (Auto, Online-Modus) zeigt Nagivator automatisch eine horizontale Wetter-Timeline entlang der Strecke (4–10 adaptive Messpunkte, zeitgenau auf die voraussichtliche Durchfahrtszeit berechnet) inkl. Warn-Badges für Glättegefahr, Gewitter, Starkregen, Nebel und Sturmböen – komplett schlüsselfrei in einem einzigen Batch-Request.
 
 - 📥 **Umfassendes Offline-Center (`OfflineManagerScreen`) & Globaler Offline-Modus:**
   - **Online-/Offline-Schalter (Profil & Android Auto Optionen):** Schaltet die gesamte App auf Wunsch komplett offline (`MapLibre.setConnected(false)`, keine Online-Suche, kein Online-Routing, kein Verkehrs-/OSM-Polling) – es werden ausschließlich lokal heruntergeladene Karten, Suchindizes und BRouter-Routing-Kacheln genutzt.
