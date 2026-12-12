@@ -1,1 +1,3 @@
-Neu – Tankerkönig Live-Tankpreise (Smartphone & Android Auto): Mit eigenem, rein lokal im Profil hinterlegtem API-Key und explizit gewählter Kraftstoffsorte (Super E5 / Super E10 / Diesel) findet Nagivator die günstigsten geöffneten Tankstellen im Umkreis oder entlang der aktiven Route (3,5-km-Korridor inkl. Umweg) und fügt sie per 1-Tap als Ziel oder Zwischenstopp ein.
+Smartphone-Routenvorschau & Tanken in der Navigation:
+• Automatische Gesamtansicht der kompletten Route inkl. aller Alternativrouten oberhalb der Routenkarte bei Zielauswahl auf dem Smartphone.
+• Neuer Zapfsäulen-Button direkt in der aktiven Smartphone-Navigation zum Suchen günstiger Tankstellen entlang der Route und Einfügen als Zwischenstopp (+ Stopp).

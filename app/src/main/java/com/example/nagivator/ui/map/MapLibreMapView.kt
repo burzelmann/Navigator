@@ -126,6 +126,7 @@ fun MapLibreMapView(
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     isNavigating: Boolean = false,
     isOverviewMode: Boolean = false,
+    previewBottomPaddingPx: Int = 0,
     centerOnLocationTrigger: Long = 0L,
     pois: List<PoiEntity> = emptyList(),
     activeRoute: RouteResult? = null,
@@ -335,6 +336,58 @@ fun MapLibreMapView(
         }
     }
 
+    // Route preview camera framing: automatically show the entire route + all alternatives
+    // cleanly above the bottom RouteCard / RoutePlannerCard when not actively navigating.
+    LaunchedEffect(
+        mapLibreMap,
+        isNavigating,
+        activeRoute?.waypoints,
+        activeRoute?.totalDistanceMeters,
+        activeRoute?.geometryPoints?.size,
+        alternativeRoutes.size,
+        previewBottomPaddingPx
+    ) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        if (!isNavigating && activeRoute != null) {
+            val previewPoints = RouteCameraBoundsHelper.collectPreviewPoints(activeRoute, alternativeRoutes)
+            if (previewPoints.size >= 2) {
+                try {
+                    val builder = LatLngBounds.Builder()
+                    previewPoints.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
+                    val bounds = builder.build()
+                    val density = context.resources.displayMetrics.density
+                    val mapWidth = mapView.width.takeIf { it > 0 }
+                        ?: context.resources.displayMetrics.widthPixels
+                    val mapHeight = mapView.height.takeIf { it > 0 }
+                        ?: context.resources.displayMetrics.heightPixels
+
+                    val padLeft = (40 * density).toInt().coerceAtMost((mapWidth * 0.2f).toInt())
+                    val padRight = padLeft
+                    val padTop = (160 * density).toInt().coerceAtMost((mapHeight * 0.24f).toInt())
+                    val rawBottom = if (previewBottomPaddingPx > 0) {
+                        previewBottomPaddingPx + (24 * density).toInt()
+                    } else {
+                        (260 * density).toInt()
+                    }
+                    val padBottom = rawBottom.coerceAtMost((mapHeight * 0.62f).toInt())
+
+                    map.animateCamera(
+                        CameraUpdateFactory.newLatLngBounds(
+                            bounds,
+                            0.0,
+                            0.0,
+                            padLeft,
+                            padTop,
+                            padRight,
+                            padBottom
+                        ),
+                        650
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     // Overview camera framing (runs smoothly on toggle / route change without jittering on every GPS tick)
     LaunchedEffect(mapLibreMap, isNavigating, isOverviewMode, activeRoute?.waypoints) {
         val map = mapLibreMap ?: return@LaunchedEffect
@@ -376,14 +429,16 @@ fun MapLibreMapView(
         }
     }
 
-    // Animate to selected POI
-    LaunchedEffect(mapLibreMap, selectedPoi) {
+    // Animate to selected POI (only when no route preview is active, so it doesn't fight full-route framing)
+    LaunchedEffect(mapLibreMap, selectedPoi, activeRoute) {
         val map = mapLibreMap ?: return@LaunchedEffect
-        selectedPoi?.let { poi ->
-            map.animateCamera(
-                CameraUpdateFactory.newLatLngZoom(LatLng(poi.latitude, poi.longitude), 15.8),
-                700
-            )
+        if (activeRoute == null) {
+            selectedPoi?.let { poi ->
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(poi.latitude, poi.longitude), 15.8),
+                    700
+                )
+            }
         }
     }
 
@@ -394,6 +449,32 @@ fun MapLibreMapView(
 }
 
 private fun poiKey(poi: PoiEntity): String = "${poi.id}_${poi.latitude}_${poi.longitude}"
+
+internal object RouteCameraBoundsHelper {
+    /**
+     * Collects all geometry and waypoint coordinates of the active route and every
+     * alternative route so the preview camera frames all route alternatives together.
+     */
+    fun collectPreviewPoints(
+        activeRoute: RouteResult?,
+        alternativeRoutes: List<RouteResult>
+    ): List<LocationPoint> {
+        if (activeRoute == null) return emptyList()
+        val points = ArrayList<LocationPoint>(
+            activeRoute.geometryPoints.size + activeRoute.waypoints.size +
+                alternativeRoutes.sumOf { it.geometryPoints.size + it.waypoints.size }
+        )
+        points.addAll(activeRoute.geometryPoints)
+        points.addAll(activeRoute.waypoints)
+        for (alt in alternativeRoutes) {
+            if (alt !== activeRoute) {
+                points.addAll(alt.geometryPoints)
+                points.addAll(alt.waypoints)
+            }
+        }
+        return points
+    }
+}
 
 private fun installOverlayLayers(style: Style) {
     // Register crisp vector-style marker bitmaps

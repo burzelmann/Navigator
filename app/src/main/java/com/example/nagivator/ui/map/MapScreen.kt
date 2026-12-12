@@ -84,12 +84,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -112,6 +114,13 @@ fun MapScreen(
     val azimuthDegrees by viewModel.azimuthDegrees.collectAsState()
     var mapController by remember { mutableStateOf<MapLibreController?>(null) }
     var mapBearing by remember { mutableStateOf(0f) }
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(uiState.isNavigating, uiState.isRoutePlanningMode, uiState.activeRoute) {
+        if (uiState.isNavigating || (!uiState.isRoutePlanningMode && uiState.activeRoute == null)) {
+            bottomOverlayHeightPx = 0
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
@@ -183,6 +192,7 @@ fun MapScreen(
             isDarkTheme = isDarkTheme,
             isNavigating = uiState.isNavigating,
             isOverviewMode = uiState.isOverviewMode,
+            previewBottomPaddingPx = bottomOverlayHeightPx,
             centerOnLocationTrigger = uiState.centerOnLocationTrigger,
             pois = pois,
             activeRoute = uiState.activeRoute,
@@ -223,8 +233,13 @@ fun MapScreen(
                 isOverviewMode = uiState.isOverviewMode,
                 mapOrientation = mapBearing,
                 bottomPadding = bottomPadding,
+                showFuelButton = userSettings.isFuelSearchConfigured && !userSettings.offlineModeEnabled,
                 onToggleMute = { viewModel.toggleMute() },
                 onToggleOverviewMode = { viewModel.toggleOverviewMode() },
+                onOpenFuelStations = {
+                    viewModel.loadNearbyFuelStations()
+                    showFuelStationsDialog = true
+                },
                 onResetNorth = {
                     mapController?.resetNorth()
                 },
@@ -550,6 +565,7 @@ fun MapScreen(
                     onToggleMinimize = { viewModel.toggleRoutePlannerMinimized() },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { bottomOverlayHeightPx = it.size.height }
                         .padding(bottom = bottomPadding)
                 )
             } else if (uiState.activeRoute != null) {
@@ -579,6 +595,7 @@ fun MapScreen(
                     onDeletePoi = { poi -> viewModel.deletePoi(poi) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onGloballyPositioned { bottomOverlayHeightPx = it.size.height }
                         .padding(bottom = bottomPadding)
                 )
             } else if (uiState.selectedPoi != null) {

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.RoundaboutRight
@@ -79,8 +80,10 @@ fun NavigationView(
     isOverviewMode: Boolean,
     mapOrientation: Float,
     bottomPadding: Dp = 0.dp,
+    showFuelButton: Boolean = false,
     onToggleMute: () -> Unit,
     onToggleOverviewMode: () -> Unit,
+    onOpenFuelStations: () -> Unit = {},
     onResetNorth: () -> Unit,
     onStopNavigation: () -> Unit,
     modifier: Modifier = Modifier
@@ -295,6 +298,20 @@ fun NavigationView(
                     imageVector = Icons.Default.Map,
                     contentDescription = "Routen-Übersicht"
                 )
+            }
+
+            if (showFuelButton) {
+                FloatingActionButton(
+                    onClick = onOpenFuelStations,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LocalGasStation,
+                        contentDescription = "Günstig tanken entlang der Route"
+                    )
+                }
             }
         }
 
