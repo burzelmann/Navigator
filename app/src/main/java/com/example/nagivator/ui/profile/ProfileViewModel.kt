@@ -88,6 +88,18 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         userSettingsRepository.setOfflineModeEnabled(enabled)
     }
 
+    fun setTankerkoenigApiKey(apiKey: String) {
+        userSettingsRepository.setTankerkoenigApiKey(apiKey)
+    }
+
+    fun setFuelType(type: com.example.nagivator.data.repository.FuelType?) {
+        userSettingsRepository.setFuelType(type)
+    }
+
+    fun setFuelSearchRadiusKm(radiusKm: Int) {
+        userSettingsRepository.setFuelSearchRadiusKm(radiusKm)
+    }
+
     fun setLearnSpeedProfileEnabled(enabled: Boolean) {
         userSettingsRepository.setLearnSpeedProfileEnabled(enabled)
     }

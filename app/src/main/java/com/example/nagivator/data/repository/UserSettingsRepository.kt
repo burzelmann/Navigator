@@ -30,6 +30,12 @@ enum class VoiceSpeechRate(val label: String, val rate: Float) {
     BRISK("Zügig", 1.12f)
 }
 
+enum class FuelType(val apiValue: String, val label: String) {
+    E5("e5", "Super E5"),
+    E10("e10", "Super E10"),
+    DIESEL("diesel", "Diesel")
+}
+
 data class ParkedCarLocation(
     val latitude: Double,
     val longitude: Double,
@@ -52,8 +58,14 @@ data class UserSettings(
     val learnSpeedProfileEnabled: Boolean = false,
     val tripDiagnosticLogEnabled: Boolean = false,
     val offlineModeEnabled: Boolean = false,
-    val parkedCar: ParkedCarLocation? = null
-)
+    val parkedCar: ParkedCarLocation? = null,
+    val tankerkoenigApiKey: String = "",
+    val fuelType: FuelType? = null,
+    val fuelSearchRadiusKm: Int = 10
+) {
+    val isFuelSearchConfigured: Boolean
+        get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
+}
 
 class UserSettingsRepository private constructor(context: Context) : SharedPreferences.OnSharedPreferenceChangeListener {
     private val prefs = context.applicationContext.getSharedPreferences("user_settings_prefs", Context.MODE_PRIVATE)
@@ -95,6 +107,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val learnSpeedProfileEnabled = prefs.getBoolean("learn_speed_profile_enabled", false)
         val tripDiagnosticLogEnabled = prefs.getBoolean("trip_diagnostic_log_enabled", false)
         val offlineModeEnabled = prefs.getBoolean("offline_mode_enabled", false)
+        val tankerkoenigApiKey = prefs.getString("tankerkoenig_api_key", "").orEmpty().trim()
+        val fuelTypeName = prefs.getString("fuel_type", null)
+        val fuelSearchRadiusKm = prefs.getInt("fuel_search_radius_km", 10).coerceIn(5, 25)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -140,6 +155,14 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             VoiceSpeechRate.NORMAL
         }
 
+        val fuelType = fuelTypeName?.let {
+            try {
+                FuelType.valueOf(it)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         return UserSettings(
             footSpeed = foot,
             carSpeed = car,
@@ -155,8 +178,32 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             learnSpeedProfileEnabled = learnSpeedProfileEnabled,
             tripDiagnosticLogEnabled = tripDiagnosticLogEnabled,
             offlineModeEnabled = offlineModeEnabled,
-            parkedCar = parkedCar
+            parkedCar = parkedCar,
+            tankerkoenigApiKey = tankerkoenigApiKey,
+            fuelType = fuelType,
+            fuelSearchRadiusKm = fuelSearchRadiusKm
         )
+    }
+
+    fun setTankerkoenigApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        prefs.edit().putString("tankerkoenig_api_key", cleaned).apply()
+        _settings.update { it.copy(tankerkoenigApiKey = cleaned) }
+    }
+
+    fun setFuelType(type: FuelType?) {
+        if (type == null) {
+            prefs.edit().remove("fuel_type").apply()
+        } else {
+            prefs.edit().putString("fuel_type", type.name).apply()
+        }
+        _settings.update { it.copy(fuelType = type) }
+    }
+
+    fun setFuelSearchRadiusKm(radiusKm: Int) {
+        val clamped = radiusKm.coerceIn(5, 25)
+        prefs.edit().putInt("fuel_search_radius_km", clamped).apply()
+        _settings.update { it.copy(fuelSearchRadiusKm = clamped) }
     }
 
     fun setFootSpeed(pref: SpeedPreference) {

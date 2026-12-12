@@ -45,6 +45,7 @@
 - 📊 **Höhenmeter, Höhenprofil & Langstrecken-Routenwetter:**
   - Exakte Auswertung von Gesamtaufstieg und Gesamtabstieg (`↗ 120m  ↘ 85m`) mit kompaktem Höhenprofil-Diagramm.
   - **Routenwetter ab 100 km (`RouteWeatherRepository` / Open-Meteo DWD ICON):** Bei der Smartphone-Routenplanung ab `100 km` (Auto, Online-Modus) zeigt Nagivator automatisch eine horizontale Wetter-Timeline entlang der Strecke (4–10 adaptive Messpunkte, zeitgenau auf die voraussichtliche Durchfahrtszeit berechnet) inkl. Warn-Badges für Glättegefahr, Gewitter, Starkregen, Nebel und Sturmböen – komplett schlüsselfrei in einem einzigen Batch-Request.
+  - **Live-Tankpreise (`FuelPriceRepository` / Tankerkönig MTS-K, CC BY 4.0):** Mit eigenem, rein lokal im Profil hinterlegtem Tankerkönig API-Key und explizit gewählter Kraftstoffsorte (`Super E5` / `Super E10` / `Diesel`) zeigt Nagivator auf Smartphone & Android Auto die günstigsten geöffneten Tankstellen im Umkreis (inkl. 5-Minuten-Fair-Use-Cache) und startet per 1-Tap die Route oder fügt die Tankstelle als Zwischenstopp ein.
 
 - 📥 **Umfassendes Offline-Center (`OfflineManagerScreen`) & Globaler Offline-Modus:**
   - **Online-/Offline-Schalter (Profil & Android Auto Optionen):** Schaltet die gesamte App auf Wunsch komplett offline (`MapLibre.setConnected(false)`, keine Online-Suche, kein Online-Routing, kein Verkehrs-/OSM-Polling) – es werden ausschließlich lokal heruntergeladene Karten, Suchindizes und BRouter-Routing-Kacheln genutzt.

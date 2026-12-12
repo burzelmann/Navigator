@@ -810,6 +810,132 @@ fun ProfileScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Tankpreise (Tankerkönig / MTS-K)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            )
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Text(
+                    text = "Tankpreise (Tankerkönig)",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (settings.isFuelSearchConfigured) {
+                        "Aktiv für ${settings.fuelType?.label} (${settings.fuelSearchRadiusKm} km Umkreis) – verfügbar auf Karte & Android Auto."
+                    } else if (settings.tankerkoenigApiKey.isBlank()) {
+                        "Hinterlege deinen persönlichen Tankerkönig API-Key und wähle deine Kraftstoffsorte."
+                    } else {
+                        "API-Key gespeichert – bitte noch deine gewünschte Kraftstoffsorte auswählen."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                var apiKeyDraft by remember(settings.tankerkoenigApiKey) {
+                    mutableStateOf(settings.tankerkoenigApiKey)
+                }
+                androidx.compose.material3.OutlinedTextField(
+                    value = apiKeyDraft,
+                    onValueChange = { apiKeyDraft = it },
+                    label = { Text("Tankerkönig API-Key") },
+                    placeholder = { Text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx") },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.setTankerkoenigApiKey(apiKeyDraft)
+                            Toast.makeText(
+                                context,
+                                if (apiKeyDraft.isBlank()) "API-Key entfernt" else "Tankerkönig API-Key gespeichert",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Speichern")
+                    }
+                    if (settings.tankerkoenigApiKey.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                apiKeyDraft = ""
+                                viewModel.setTankerkoenigApiKey("")
+                                Toast.makeText(context, "API-Key gelöscht", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Löschen")
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Kraftstoffsorte (Pflichtauswahl)",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    com.example.nagivator.data.repository.FuelType.entries.forEach { fuel ->
+                        FilterChip(
+                            selected = settings.fuelType == fuel,
+                            onClick = { viewModel.setFuelType(fuel) },
+                            label = { Text(fuel.label) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Suchradius",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(5, 10, 15).forEach { km ->
+                        FilterChip(
+                            selected = settings.fuelSearchRadiusKm == km,
+                            onClick = { viewModel.setFuelSearchRadiusKm(km) },
+                            label = { Text("$km km") }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Preisdaten: Tankerkönig / MTS-K (CC BY 4.0) • Key bleibt nur lokal auf diesem Gerät.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         // Verbindungsmodus (Online / Offline)
         Card(
             modifier = Modifier.fillMaxWidth(),

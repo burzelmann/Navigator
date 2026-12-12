@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.filled.Refresh
@@ -119,6 +120,7 @@ fun MapScreen(
     var showSaveRouteDialog by remember { mutableStateOf(false) }
     var saveRouteTitleInput by remember { mutableStateOf("") }
     var showOfflineManagerDialog by remember { mutableStateOf(false) }
+    var showFuelStationsDialog by remember { mutableStateOf(false) }
     var regionNameInput by remember { mutableStateOf("") }
 
     // Dialog state for adding a new POI candidate
@@ -489,6 +491,20 @@ fun MapScreen(
                         contentDescription = "Karte nach Norden ausrichten",
                         modifier = Modifier.rotate(-mapBearing)
                     )
+                }
+
+                if (userSettings.isFuelSearchConfigured && !userSettings.offlineModeEnabled) {
+                    FloatingActionButton(
+                        onClick = {
+                            viewModel.loadNearbyFuelStations()
+                            showFuelStationsDialog = true
+                        },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+                    ) {
+                        Icon(Icons.Default.LocalGasStation, contentDescription = "Günstig tanken")
+                    }
                 }
 
                 FloatingActionButton(
@@ -894,6 +910,102 @@ fun MapScreen(
                 dismissButton = {
                     TextButton(onClick = { viewModel.dismissDownloadEstimate() }) {
                         Text("Abbrechen", style = MaterialTheme.typography.labelLarge)
+                    }
+                },
+                shape = RoundedCornerShape(28.dp),
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        }
+
+        if (showFuelStationsDialog) {
+            val fuelLabel = userSettings.fuelType?.label ?: "Tanken"
+            val hasActiveRoute = uiState.activeRoute != null && (uiState.activeRoute?.waypoints?.size ?: 0) >= 2
+            AlertDialog(
+                onDismissRequest = { showFuelStationsDialog = false },
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Günstig tanken ($fuelLabel)", style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = { viewModel.loadNearbyFuelStations(forceRefresh = true) }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Aktualisieren")
+                        }
+                    }
+                },
+                text = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        when {
+                            uiState.isLoadingFuelStations -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 20.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Text("Lade Live-Preise…")
+                                }
+                            }
+                            uiState.fuelStations.isEmpty() -> {
+                                Text(
+                                    text = uiState.fuelStationsError ?: "Keine geöffneten Tankstellen gefunden.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            else -> {
+                                LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
+                                    items(uiState.fuelStations) { station ->
+                                        val priceStr = com.example.nagivator.data.repository.FuelPriceRepository
+                                            .formatGermanFuelPrice(station.priceEur)
+                                        val distStr = String.format(Locale.GERMANY, "%.1f km", station.distanceKm)
+                                        ListItem(
+                                            headlineContent = {
+                                                Text(
+                                                    text = "$priceStr • ${station.displayTitle}",
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                            },
+                                            supportingContent = {
+                                                Text(
+                                                    text = listOf(distStr, station.formattedAddress)
+                                                        .filter { it.isNotBlank() }
+                                                        .joinToString(" • "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            },
+                                            trailingContent = {
+                                                TextButton(
+                                                    onClick = {
+                                                        showFuelStationsDialog = false
+                                                        viewModel.navigateToFuelStation(station, asWaypoint = hasActiveRoute)
+                                                    }
+                                                ) {
+                                                    Text(if (hasActiveRoute) "+ Stopp" else "Route")
+                                                }
+                                            },
+                                            colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Preise: Tankerkönig / MTS-K (CC BY 4.0)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showFuelStationsDialog = false }) {
+                        Text("Schließen")
                     }
                 },
                 shape = RoundedCornerShape(28.dp),

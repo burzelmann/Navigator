@@ -84,7 +84,8 @@ class CarDestinationsScreen(
                 .build()
         }
 
-        val actionStrip = ActionStrip.Builder()
+        val userSettings = com.example.nagivator.data.repository.UserSettingsRepository.getInstance(carContext).settings.value
+        val actionStripBuilder = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
                     .setTitle(if (reverseMode) "Rückweg: An" else "Rückweg: Aus")
@@ -94,7 +95,24 @@ class CarDestinationsScreen(
                     }
                     .build()
             )
-            .build()
+        if (userSettings.isFuelSearchConfigured && !userSettings.offlineModeEnabled) {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setIcon(
+                        androidx.car.app.model.CarIcon.Builder(
+                            androidx.core.graphics.drawable.IconCompat.createWithResource(
+                                carContext,
+                                com.example.nagivator.R.drawable.ic_local_gas_station
+                            )
+                        ).build()
+                    )
+                    .setOnClickListener {
+                        screenManager.push(CarFuelStationsScreen(carContext, surfaceRenderer))
+                    }
+                    .build()
+            )
+        }
+        val actionStrip = actionStripBuilder.build()
 
         val templateBuilder = ListTemplate.Builder()
             .setTitle(if (reverseMode) "Ziele (Rückweg-Modus)" else "Ziele & Verlauf")

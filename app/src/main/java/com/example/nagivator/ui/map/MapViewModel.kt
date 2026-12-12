@@ -70,6 +70,9 @@ data class MapUiState(
     val alternativeRoutes: List<RouteResult> = emptyList(),
     val routeWeather: com.example.nagivator.domain.model.RouteWeatherForecast? = null,
     val isLoadingRouteWeather: Boolean = false,
+    val fuelStations: List<com.example.nagivator.data.repository.FuelStation> = emptyList(),
+    val isLoadingFuelStations: Boolean = false,
+    val fuelStationsError: String? = null,
     val travelMode: TravelMode = TravelMode.FOOT,
     val searchResults: List<LocationPoint> = emptyList(),
     val isSearching: Boolean = false,
@@ -234,6 +237,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val offlineRoutingRepository = com.example.nagivator.data.repository.OfflineRoutingRepository.getInstance(application)
     private val trafficRepository = com.example.nagivator.data.repository.TrafficRepository()
     private val routeWeatherRepository = com.example.nagivator.data.repository.RouteWeatherRepository()
+    private val fuelPriceRepository = com.example.nagivator.data.repository.FuelPriceRepository()
     private var routeWeatherJob: Job? = null
     private val voiceGuidance = CarVoiceGuidance.getInstance(application)
     private var phoneTrafficJob: Job? = null
@@ -622,6 +626,99 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(routeWeather = null, isLoadingRouteWeather = true) }
             val forecast = routeWeatherRepository.fetchRouteWeather(route).getOrNull()
             _uiState.update { it.copy(routeWeather = forecast, isLoadingRouteWeather = false) }
+        }
+    }
+
+    fun loadNearbyFuelStations(forceRefresh: Boolean = false) {
+        val settings = userSettingsRepository.settings.value
+        val fuelType = settings.fuelType
+        val apiKey = settings.tankerkoenigApiKey
+        val loc = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value
+
+        if (settings.offlineModeEnabled) {
+            _uiState.update { it.copy(fuelStations = emptyList(), isLoadingFuelStations = false, fuelStationsError = "Im Offline-Modus nicht verfügbar.") }
+            return
+        }
+        if (apiKey.isBlank() || fuelType == null) {
+            _uiState.update { it.copy(fuelStations = emptyList(), isLoadingFuelStations = false, fuelStationsError = "Bitte im Profil API-Key & Kraftstoffsorte festlegen.") }
+            return
+        }
+        if (loc == null) {
+            _uiState.update { it.copy(fuelStations = emptyList(), isLoadingFuelStations = false, fuelStationsError = "Warte auf GPS-Position…") }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingFuelStations = true, fuelStationsError = null) }
+            val activeRoute = _uiState.value.activeRoute
+            val useRouteCorridor = activeRoute != null && activeRoute.geometryPoints.size >= 2
+            val result = if (useRouteCorridor && activeRoute != null) {
+                fuelPriceRepository.fetchStationsAlongRoute(
+                    route = activeRoute,
+                    fuelType = fuelType,
+                    apiKey = apiKey,
+                    forceRefresh = forceRefresh
+                )
+            } else {
+                fuelPriceRepository.fetchNearbyStations(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    radiusKm = settings.fuelSearchRadiusKm,
+                    fuelType = fuelType,
+                    apiKey = apiKey,
+                    forceRefresh = forceRefresh
+                )
+            }
+            result.onSuccess { list ->
+                _uiState.update {
+                    it.copy(
+                        fuelStations = list.take(12),
+                        isLoadingFuelStations = false,
+                        fuelStationsError = if (list.isEmpty()) {
+                            if (useRouteCorridor) {
+                                "Keine geöffneten ${fuelType.label}-Tankstellen entlang der Route."
+                            } else {
+                                "Keine geöffneten ${fuelType.label}-Tankstellen im Umkreis von ${settings.fuelSearchRadiusKm} km."
+                            }
+                        } else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        fuelStations = emptyList(),
+                        isLoadingFuelStations = false,
+                        fuelStationsError = err.localizedMessage ?: "Tankpreise konnten nicht geladen werden."
+                    )
+                }
+            }
+        }
+    }
+
+    fun navigateToFuelStation(station: com.example.nagivator.data.repository.FuelStation, asWaypoint: Boolean) {
+        val startLoc = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value ?: return
+        val stationPoint = LocationPoint(
+            latitude = station.latitude,
+            longitude = station.longitude,
+            name = "${station.displayTitle} (${com.example.nagivator.data.repository.FuelPriceRepository.formatGermanFuelPrice(station.priceEur)})",
+            address = station.formattedAddress
+        )
+        val activeRoute = _uiState.value.activeRoute
+        if (asWaypoint && activeRoute != null && activeRoute.waypoints.size >= 2) {
+            val updatedWaypoints = listOf(startLoc, stationPoint, activeRoute.waypoints.last())
+            viewModelScope.launch {
+                val carPref = userSettingsRepository.settings.value.carSpeed
+                val res = routingRepository.getRoute(updatedWaypoints, TravelMode.CAR, carSpeedPref = carPref)
+                res.onSuccess { newRoute ->
+                    if (_uiState.value.isNavigating) {
+                        NavigationStateHolder.startNavigation(newRoute)
+                    }
+                    _uiState.update { it.copy(activeRoute = newRoute, travelMode = TravelMode.CAR) }
+                    refreshRouteWeatherForRoute(newRoute)
+                }
+            }
+        } else {
+            calculateRoute(startLoc, stationPoint, TravelMode.CAR)
         }
     }
 

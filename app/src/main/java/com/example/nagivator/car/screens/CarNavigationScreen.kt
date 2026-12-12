@@ -67,6 +67,7 @@ class CarNavigationScreen(
     private val announcedIncidentIds = mutableSetOf<String>()
 
     init {
+        marker = SCREEN_MARKER
         lifecycle.addObserver(this)
     }
 
@@ -569,6 +570,7 @@ class CarNavigationScreen(
     }
 
     companion object {
+        const val SCREEN_MARKER = "car_navigation_screen"
         private const val ARRIVAL_THRESHOLD_METERS = 35f
         private const val TRAFFIC_POLL_INTERVAL_MS = 180_000L
     }

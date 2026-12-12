@@ -297,7 +297,7 @@ class CarQuickSettingsScreen(
         val remaining = (limit - togglesToShow.size).coerceAtLeast(0)
         val choicesToShow = choiceRows.take(remaining)
 
-        val actionStrip = ActionStrip.Builder()
+        val actionStripBuilder = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
                     .setTitle("Testton")
@@ -311,7 +311,24 @@ class CarQuickSettingsScreen(
                     }
                     .build()
             )
-            .build()
+        if (settings.isFuelSearchConfigured && !settings.offlineModeEnabled) {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setIcon(
+                        androidx.car.app.model.CarIcon.Builder(
+                            androidx.core.graphics.drawable.IconCompat.createWithResource(
+                                carContext,
+                                com.example.nagivator.R.drawable.ic_local_gas_station
+                            )
+                        ).build()
+                    )
+                    .setOnClickListener {
+                        screenManager.push(CarFuelStationsScreen(carContext, surfaceRenderer))
+                    }
+                    .build()
+            )
+        }
+        val actionStrip = actionStripBuilder.build()
 
         val templateBuilder = ListTemplate.Builder()
             .setTitle("Schnelleinstellungen")
