@@ -38,6 +38,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
@@ -57,6 +58,12 @@ import kotlin.math.roundToInt
 enum class MapPerspective {
     NORTH_UP,
     HEADING_UP
+}
+
+enum class CarCameraViewMode {
+    HEADING_UP,
+    NORTH_UP,
+    ROUTE_OVERVIEW
 }
 
 private const val CAR_SRC_ROUTE = "car-route-src"
@@ -102,6 +109,8 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
     private var currentZoom = 16
     @Volatile
     private var perspective: MapPerspective = userSettingsRepository.settings.value.carMapPerspective
+    @Volatile
+    private var isOverviewMode: Boolean = false
     private var manualZoomPauseUntilMs = 0L
 
     private var currentLocation: LocationPoint? = null
@@ -240,7 +249,55 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
 
     fun getPerspective(): MapPerspective = perspective
 
+    fun isOverviewMode(): Boolean = isOverviewMode
+
+    fun getCameraViewMode(): CarCameraViewMode {
+        return when {
+            isOverviewMode && activeRoute != null -> CarCameraViewMode.ROUTE_OVERVIEW
+            perspective == MapPerspective.HEADING_UP -> CarCameraViewMode.HEADING_UP
+            else -> CarCameraViewMode.NORTH_UP
+        }
+    }
+
+    fun setOverviewMode(enabled: Boolean) {
+        if (isOverviewMode == enabled) return
+        isOverviewMode = enabled
+        mainHandler.post {
+            syncCamera(animate = true)
+        }
+    }
+
+    fun cycleCameraViewMode(allowOverview: Boolean = true): CarCameraViewMode {
+        val current = getCameraViewMode()
+        val canOverview = allowOverview && activeRoute != null
+        val next = when (current) {
+            CarCameraViewMode.HEADING_UP -> CarCameraViewMode.NORTH_UP
+            CarCameraViewMode.NORTH_UP -> if (canOverview) CarCameraViewMode.ROUTE_OVERVIEW else CarCameraViewMode.HEADING_UP
+            CarCameraViewMode.ROUTE_OVERVIEW -> CarCameraViewMode.HEADING_UP
+        }
+        when (next) {
+            CarCameraViewMode.HEADING_UP -> {
+                isOverviewMode = false
+                perspective = MapPerspective.HEADING_UP
+                userSettingsRepository.setCarMapPerspective(perspective)
+                requestRender()
+            }
+            CarCameraViewMode.NORTH_UP -> {
+                isOverviewMode = false
+                perspective = MapPerspective.NORTH_UP
+                userSettingsRepository.setCarMapPerspective(perspective)
+                requestRender()
+            }
+            CarCameraViewMode.ROUTE_OVERVIEW -> {
+                isOverviewMode = true
+                mainHandler.post { syncCamera(animate = true) }
+            }
+        }
+        return next
+    }
+
     fun togglePerspective(): MapPerspective {
+        isOverviewMode = false
         perspective = if (perspective == MapPerspective.NORTH_UP) {
             MapPerspective.HEADING_UP
         } else {
@@ -255,7 +312,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
         mainHandler.post {
             val stabilized = CarNavigationHelper.preserveBearingIfStationary(currentLocation, point)
             val settings = userSettingsRepository.settings.value
-            if (settings.dynamicZoomEnabled && SystemClock.uptimeMillis() > manualZoomPauseUntilMs) {
+            if (!isOverviewMode && settings.dynamicZoomEnabled && SystemClock.uptimeMillis() > manualZoomPauseUntilMs) {
                 val route = activeRoute
                 val stepIdx = NavigationStateHolder.currentStepIndex.value
                 val step = if (route != null && stepIdx in route.steps.indices) route.steps[stepIdx] else null
@@ -277,16 +334,27 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
             }
             currentLocation = stabilized
             updateVehicleLayer()
-            syncCamera(animate = true)
+            if (!isOverviewMode) {
+                syncCamera(animate = true)
+            }
             hudOverlay?.updateSpeed(stabilized.speedMps, NavigationStateHolder.currentSpeedLimitKmh.value)
         }
     }
 
     fun updateRoute(route: RouteResult?) {
+        val prevRoute = activeRoute
+        val isSameRouteTrim = prevRoute != null && route != null &&
+            prevRoute.waypoints == route.waypoints &&
+            prevRoute.steps.size == route.steps.size
         activeRoute = route
+        if (route == null) {
+            isOverviewMode = false
+        }
         mainHandler.post {
             updateRouteLayer()
-            syncCamera(animate = true)
+            if (!isOverviewMode || !isSameRouteTrim) {
+                syncCamera(animate = true)
+            }
         }
     }
 
@@ -512,6 +580,12 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
 
     private fun syncCamera(animate: Boolean) {
         val map = mapLibreMap ?: return
+        val route = activeRoute
+        if (isOverviewMode && route != null && route.geometryPoints.size >= 2) {
+            syncOverviewCamera(map, route, animate)
+            return
+        }
+
         val loc = currentLocation ?: NavigationStateHolder.currentLocation.value
             ?: LocationPoint(latitude = 51.7732, longitude = 6.2924, name = "Start")
 
@@ -540,6 +614,45 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
             map.easeCamera(update, 650)
         } else {
             map.moveCamera(update)
+        }
+    }
+
+    private fun syncOverviewCamera(map: MapLibreMap, route: RouteResult, animate: Boolean) {
+        val boundsBuilder = LatLngBounds.Builder()
+        var count = 0
+        route.geometryPoints.forEach { pt ->
+            boundsBuilder.include(LatLng(pt.latitude, pt.longitude))
+            count++
+        }
+        val loc = currentLocation ?: NavigationStateHolder.currentLocation.value
+        if (loc != null) {
+            boundsBuilder.include(LatLng(loc.latitude, loc.longitude))
+            count++
+        }
+        if (count < 2) return
+
+        val safe = stableArea ?: visibleArea ?: Rect(0, 0, surfaceWidth, surfaceHeight)
+        val margin = 48
+        val padLeft = (safe.left + margin).coerceAtLeast(margin)
+        val padTop = (safe.top + margin).coerceAtLeast(margin)
+        val padRight = ((surfaceWidth - safe.right) + margin).coerceAtLeast(margin)
+        val padBottom = ((surfaceHeight - safe.bottom) + margin).coerceAtLeast(margin)
+
+        runCatching {
+            val boundsUpdate = CameraUpdateFactory.newLatLngBounds(
+                boundsBuilder.build(),
+                0.0, // North-up bearing for clean full-route overview
+                0.0, // Flat 2D tilt
+                padLeft,
+                padTop,
+                padRight,
+                padBottom
+            )
+            if (animate) {
+                map.easeCamera(boundsUpdate, 650)
+            } else {
+                map.moveCamera(boundsUpdate)
+            }
         }
     }
 

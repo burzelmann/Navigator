@@ -335,25 +335,30 @@ fun MapLibreMapView(
         }
     }
 
-    // Camera follow tracking in Navigation mode
+    // Overview camera framing (runs smoothly on toggle / route change without jittering on every GPS tick)
+    LaunchedEffect(mapLibreMap, isNavigating, isOverviewMode, activeRoute?.waypoints) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        if (isNavigating && isOverviewMode && activeRoute != null && activeRoute.geometryPoints.size >= 2) {
+            try {
+                val builder = LatLngBounds.Builder()
+                activeRoute.geometryPoints.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
+                currentLocation?.let { builder.include(LatLng(it.latitude, it.longitude)) }
+                map.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 120), 600)
+            } catch (_: Exception) {}
+        }
+    }
+
+    // Camera follow tracking in Navigation mode (only when not in overview mode)
     LaunchedEffect(mapLibreMap, isNavigating, isOverviewMode, currentLocation) {
         val map = mapLibreMap ?: return@LaunchedEffect
-        if (isNavigating && activeRoute != null) {
-            if (isOverviewMode && activeRoute.geometryPoints.size >= 2) {
-                try {
-                    val builder = LatLngBounds.Builder()
-                    activeRoute.geometryPoints.forEach { builder.include(LatLng(it.latitude, it.longitude)) }
-                    map.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), 120), 600)
-                } catch (_: Exception) {}
-            } else if (!isOverviewMode && currentLocation != null) {
-                map.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(
-                        LatLng(currentLocation.latitude, currentLocation.longitude),
-                        17.2
-                    ),
-                    600
-                )
-            }
+        if (isNavigating && !isOverviewMode && activeRoute != null && currentLocation != null) {
+            map.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(
+                    LatLng(currentLocation.latitude, currentLocation.longitude),
+                    17.2
+                ),
+                600
+            )
         }
     }
 

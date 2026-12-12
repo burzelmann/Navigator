@@ -498,9 +498,9 @@ class CarNavigationScreen(
             navManager.updateTrip(trip)
         } catch (_: Exception) {}
 
-        // Action Strip (constant labels with clear active/inactive icon & accent tint)
+        // Top Action Strip (3 crisp titled actions: Ton, unified 3-state Karte toggle, Optionen)
         val isSoundEnabled = !NavigationStateHolder.isMuted.value
-        val isHeadingUp = surfaceRenderer.getPerspective() == MapPerspective.HEADING_UP
+        val cameraViewMode = surfaceRenderer.getCameraViewMode()
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 com.example.nagivator.car.CarToggleActionHelper.buildSoundToggleAction(
@@ -517,10 +517,10 @@ class CarNavigationScreen(
             .addAction(
                 com.example.nagivator.car.CarToggleActionHelper.buildMapModeToggleAction(
                     carContext = carContext,
-                    isHeadingUp = isHeadingUp,
+                    viewMode = cameraViewMode,
                     includeTitle = true
                 ) {
-                    surfaceRenderer.togglePerspective()
+                    surfaceRenderer.cycleCameraViewMode(allowOverview = true)
                     invalidate()
                 }
             )
@@ -551,6 +551,7 @@ class CarNavigationScreen(
     }
 
     private fun endNavigation() {
+        surfaceRenderer.setOverviewMode(false)
         tripLogger.endTrip(if (hasArrived) "ARRIVED" else "USER_STOPPED")
         val currentLoc = NavigationStateHolder.currentLocation.value
         val activeRoute = NavigationStateHolder.activeRoute.value

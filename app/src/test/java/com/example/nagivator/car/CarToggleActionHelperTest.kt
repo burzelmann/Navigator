@@ -1,6 +1,7 @@
 package com.example.nagivator.car
 
 import com.example.nagivator.R
+import com.example.nagivator.car.surface.CarCameraViewMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -25,17 +26,25 @@ class CarToggleActionHelperTest {
     }
 
     @Test
-    fun `map mode toggle keeps constant label and distinguishes heading up vs north up visually`() {
-        val headingUp = CarToggleActionHelper.mapModeToggleSpec(isHeadingUp = true)
-        val northUp = CarToggleActionHelper.mapModeToggleSpec(isHeadingUp = false)
+    fun `map mode toggle keeps constant label across all 3 equal view modes`() {
+        val headingUp = CarToggleActionHelper.mapModeToggleSpec(CarCameraViewMode.HEADING_UP)
+        val northUp = CarToggleActionHelper.mapModeToggleSpec(CarCameraViewMode.NORTH_UP)
+        val overview = CarToggleActionHelper.mapModeToggleSpec(CarCameraViewMode.ROUTE_OVERVIEW)
 
-        assertEquals("Fahrt", headingUp.title)
-        assertEquals("Fahrt", northUp.title)
+        assertEquals("Karte", headingUp.title)
+        assertEquals("Karte", northUp.title)
+        assertEquals("Karte", overview.title)
+
         assertTrue(headingUp.isActive)
         assertFalse(northUp.isActive)
+        assertTrue(overview.isActive)
+
         assertEquals(R.drawable.ic_navigation_heading, headingUp.iconRes)
         assertEquals(R.drawable.ic_explore, northUp.iconRes)
+        assertEquals(R.drawable.ic_route_overview, overview.iconRes)
+
         assertNotEquals(headingUp.tintColorLight, northUp.tintColorLight)
-        assertNotEquals(headingUp.tintColorDark, northUp.tintColorDark)
+        assertNotEquals(overview.tintColorLight, northUp.tintColorLight)
+        assertNotEquals(headingUp.tintColorLight, overview.tintColorLight)
     }
 }
