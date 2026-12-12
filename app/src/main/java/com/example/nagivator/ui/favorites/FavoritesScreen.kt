@@ -1,5 +1,8 @@
 package com.example.nagivator.ui.favorites
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalParking
@@ -41,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,9 +78,20 @@ fun FavoritesScreen(
     val favoriteRoutes by viewModel.favoriteRoutes.collectAsState()
     val recentTrips by viewModel.recentTrips.collectAsState()
     val predictedDestinations by viewModel.predictedDestinations.collectAsState()
+    val hasCalendarPermission by viewModel.hasCalendarPermission.collectAsState()
     val parkedCar by viewModel.parkedCar.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val timeFormat = remember { SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY) }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshCalendarDestinations()
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshCalendarDestinations()
+    }
 
     var editingPoi by remember { mutableStateOf<PoiEntity?>(null) }
     var editPoiTitle by remember { mutableStateOf("") }
@@ -146,7 +162,7 @@ fun FavoritesScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (favoritePois.isEmpty() && favoriteRoutes.isEmpty() && recentTrips.isEmpty() && parkedCar == null) {
+        if (favoritePois.isEmpty() && favoriteRoutes.isEmpty() && recentTrips.isEmpty() && predictedDestinations.isEmpty() && parkedCar == null && hasCalendarPermission) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -240,7 +256,48 @@ fun FavoritesScreen(
                     }
                 }
 
-                // Intelligente Ziel-Vorschläge (100% On-Device)
+                // Kalender-Berechtigung (1-Tap-Aktivierung für Termin-Ziele)
+                if (!hasCalendarPermission && searchQuery.isBlank()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text("Kalender-Ziele aktivieren", style = MaterialTheme.typography.titleSmall)
+                                },
+                                supportingContent = {
+                                    Text(
+                                        "Zeigt Orte aus anstehenden Terminen (heute & morgen) direkt in den Vorschlägen.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = Icons.Default.Event,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                trailingContent = {
+                                    TextButton(
+                                        onClick = {
+                                            calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                        }
+                                    ) {
+                                        Text("Erlauben")
+                                    }
+                                },
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                            )
+                        }
+                    }
+                }
+
+                // Intelligente Ziel-Vorschläge (100% On-Device + Kalender)
                 if (predictedDestinations.isNotEmpty() && searchQuery.isBlank()) {
                     item {
                         Text(
@@ -279,7 +336,7 @@ fun FavoritesScreen(
                                 },
                                 leadingContent = {
                                     Icon(
-                                        imageVector = Icons.Default.TrendingUp,
+                                        imageVector = if (pred.isCalendarEvent) Icons.Default.Event else Icons.Default.TrendingUp,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary
                                     )

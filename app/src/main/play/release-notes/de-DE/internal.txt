@@ -1,3 +1,4 @@
-Smartphone-Routenvorschau & Tanken in der Navigation:
-• Automatische Gesamtansicht der kompletten Route inkl. aller Alternativrouten oberhalb der Routenkarte bei Zielauswahl auf dem Smartphone.
-• Neuer Zapfsäulen-Button direkt in der aktiven Smartphone-Navigation zum Suchen günstiger Tankstellen entlang der Route und Einfügen als Zwischenstopp (+ Stopp).
+Kalender-Ziele in den wahrscheinlichen Zielen:
+• Anstehende Kalendereinträge mit Ortsangabe (zwischen jetzt und Ende des nächsten Tages) erscheinen automatisch in „Vorschläge für jetzt“ auf Smartphone & Android Auto.
+• Filtert Online-Meeting-Links/Platzhalter aus, löst lokale Favoriten offline auf und priorisiert bald beginnende Termine ohne Duplikate.
+• 1-Tap-Freigabe der Kalender-Berechtigung direkt im Favoriten-Tab.

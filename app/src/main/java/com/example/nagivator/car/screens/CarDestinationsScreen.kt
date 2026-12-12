@@ -17,6 +17,8 @@ import androidx.lifecycle.lifecycleScope
 import com.example.nagivator.car.surface.CarMapSurfaceRenderer
 import com.example.nagivator.data.local.NagivatorDatabase
 import com.example.nagivator.data.local.entity.TripHistoryEntity
+import com.example.nagivator.data.repository.CalendarDestinationsRepository
+import com.example.nagivator.data.repository.PoiRepository
 import com.example.nagivator.data.repository.RoutingRepository
 import com.example.nagivator.data.repository.TripHistoryRepository
 import com.example.nagivator.domain.NavigationStateHolder
@@ -24,6 +26,7 @@ import com.example.nagivator.domain.PredictedDestination
 import com.example.nagivator.domain.RoutePredictionUseCase
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.TravelMode
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,7 +44,9 @@ class CarDestinationsScreen(
 
     private val db = NagivatorDatabase.getDatabase(carContext)
     private val tripHistoryRepository = TripHistoryRepository(db.tripHistoryDao())
+    private val poiRepository = PoiRepository(db.poiDao(), db.savedRouteDao())
     private val routingRepository = RoutingRepository()
+    private val calendarDestinationsRepository = CalendarDestinationsRepository(carContext, routingRepository)
 
     private var predictedDestinations: List<PredictedDestination> = emptyList()
     private var recentTrips: List<TripHistoryEntity> = emptyList()
@@ -64,9 +69,21 @@ class CarDestinationsScreen(
 
             val history = tripHistoryRepository.recentTripsOnce(100)
             recentTrips = history.take(6)
-            predictedDestinations = RoutePredictionUseCase.predict(
+            val currentLoc = NavigationStateHolder.currentLocation.value
+            val historyPreds = RoutePredictionUseCase.predict(
                 history = history,
-                currentLocation = NavigationStateHolder.currentLocation.value,
+                currentLocation = currentLoc,
+                maxResults = 3
+            )
+            val favorites = runCatching { poiRepository.favoritePois.first() }.getOrDefault(emptyList())
+            val calendarPreds = calendarDestinationsRepository.loadUpcomingDestinations(
+                currentLocation = currentLoc,
+                favorites = favorites,
+                maxEventsToResolve = 3
+            )
+            predictedDestinations = RoutePredictionUseCase.mergeWithCalendar(
+                historyPredictions = historyPreds,
+                calendarPredictions = calendarPreds,
                 maxResults = 3
             )
 

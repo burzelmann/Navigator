@@ -7,6 +7,7 @@ import com.example.nagivator.data.local.NagivatorDatabase
 import com.example.nagivator.data.local.entity.PoiEntity
 import com.example.nagivator.data.local.entity.SavedRouteEntity
 import com.example.nagivator.data.local.entity.TripHistoryEntity
+import com.example.nagivator.data.repository.CalendarDestinationsRepository
 import com.example.nagivator.data.repository.ParkedCarLocation
 import com.example.nagivator.data.repository.PoiRepository
 import com.example.nagivator.data.repository.TripHistoryRepository
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -28,9 +30,37 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
     private val poiRepository = PoiRepository(db.poiDao(), db.savedRouteDao())
     private val tripHistoryRepository = TripHistoryRepository(db.tripHistoryDao())
     private val userSettingsRepository = UserSettingsRepository.getInstance(application)
+    private val calendarDestinationsRepository = CalendarDestinationsRepository(application)
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _hasCalendarPermission = MutableStateFlow(calendarDestinationsRepository.hasCalendarPermission())
+    val hasCalendarPermission: StateFlow<Boolean> = _hasCalendarPermission.asStateFlow()
+
+    private val _calendarDestinations = MutableStateFlow<List<PredictedDestination>>(emptyList())
+
+    init {
+        refreshCalendarDestinations()
+    }
+
+    fun refreshCalendarDestinations() {
+        val granted = calendarDestinationsRepository.hasCalendarPermission()
+        _hasCalendarPermission.value = granted
+        if (!granted) {
+            _calendarDestinations.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            val favs = runCatching { poiRepository.favoritePois.first() }.getOrDefault(emptyList())
+            val calPreds = calendarDestinationsRepository.loadUpcomingDestinations(
+                currentLocation = NavigationStateHolder.currentLocation.value,
+                favorites = favs,
+                maxEventsToResolve = 5
+            )
+            _calendarDestinations.value = calPreds
+        }
+    }
 
     val parkedCar: StateFlow<ParkedCarLocation?> = userSettingsRepository.settings
         .map { it.parkedCar }
@@ -57,12 +87,18 @@ class FavoritesViewModel(application: Application) : AndroidViewModel(applicatio
 
     val predictedDestinations: StateFlow<List<PredictedDestination>> = combine(
         tripHistoryRepository.recentTrips(100),
-        NavigationStateHolder.currentLocation
-    ) { trips, currentLoc ->
-        RoutePredictionUseCase.predict(
+        NavigationStateHolder.currentLocation,
+        _calendarDestinations
+    ) { trips, currentLoc, calPreds ->
+        val historyPreds = RoutePredictionUseCase.predict(
             history = trips,
             currentLocation = currentLoc,
             maxResults = 3
+        )
+        RoutePredictionUseCase.mergeWithCalendar(
+            historyPredictions = historyPreds,
+            calendarPredictions = calPreds,
+            maxResults = 5
         )
     }.stateIn(
         scope = viewModelScope,

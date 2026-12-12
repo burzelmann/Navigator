@@ -12,7 +12,8 @@ data class PredictedDestination(
     val longitude: Double,
     val score: Double,
     val reason: String,
-    val tripCount: Int
+    val tripCount: Int,
+    val isCalendarEvent: Boolean = false
 )
 
 /**
@@ -133,6 +134,51 @@ object RoutePredictionUseCase {
                 tripCount = group.size
             )
         }
+            .sortedByDescending { it.score }
+            .take(maxResults)
+    }
+
+    /**
+     * Merges upcoming calendar destinations with history-based predictions.
+     * Calendar events are prioritized by their score and deduplicated against nearby
+     * history destinations (within 150 m) so the calendar reason is preserved without duplicates.
+     */
+    fun mergeWithCalendar(
+        historyPredictions: List<PredictedDestination>,
+        calendarPredictions: List<PredictedDestination>,
+        maxResults: Int = 5
+    ): List<PredictedDestination> {
+        if (calendarPredictions.isEmpty()) return historyPredictions.take(maxResults)
+        if (historyPredictions.isEmpty()) return calendarPredictions.sortedByDescending { it.score }.take(maxResults)
+
+        val combined = mutableListOf<PredictedDestination>()
+        val sortedCalendar = calendarPredictions.sortedByDescending { it.score }
+        for (calDest in sortedCalendar) {
+            val alreadyPresent = combined.any {
+                CarNavigationHelper.haversineMeters(
+                    it.latitude, it.longitude,
+                    calDest.latitude, calDest.longitude
+                ) <= 150.0
+            }
+            if (!alreadyPresent) {
+                combined.add(calDest)
+            }
+        }
+
+        val sortedHistory = historyPredictions.sortedByDescending { it.score }
+        for (histDest in sortedHistory) {
+            val alreadyPresent = combined.any {
+                CarNavigationHelper.haversineMeters(
+                    it.latitude, it.longitude,
+                    histDest.latitude, histDest.longitude
+                ) <= 150.0
+            }
+            if (!alreadyPresent) {
+                combined.add(histDest)
+            }
+        }
+
+        return combined
             .sortedByDescending { it.score }
             .take(maxResults)
     }
