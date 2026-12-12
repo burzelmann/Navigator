@@ -65,7 +65,7 @@
   - **Schrittgenaue Ankunftszeit (ETA) & Autobahn-Kalibrierung:** Summiert die echten verbleibenden Routenschritte statt linearer Durchschnittsrechnung (keine ETA-Sprünge beim Wechsel zwischen Stadt und Autobahn) und kalibriert deutsche Autobahnen standardmäßig auf realistische `120 km/h` Richtgeschwindigkeit.
   - **Persönliches Geschwindigkeitsprofil lernen (Opt-in, Standard: Aus):** Lernt auf Wunsch rein lokal deine typische Freifahrt-Geschwindigkeit getrennt für *Autobahn*, *Landstraße* und *Innerorts* (Staus werden automatisch ignoriert) und passt die ETA-Berechnung damit an – jederzeit einsehbar und per 1-Tap zurücksetzbar.
   - **Fahrten-Diagnose-Log (Opt-in, Standard: Aus):** Zeichnet auf Wunsch lokal bis zu 5 Fahrten (ETA-Verlauf, ETA-Sprünge, Neuberechnungen, Stau-Umleitungen) auf – direkt aus dem Profil teilbar und löschbar.
-  - Dreifach-Toggle für Erscheinungsbild (*System*, *Immer hell*, *Immer dunkel*).
+  - Vierfach-Auswahl für das Erscheinungsbild (*System*, ***Außenlicht*** – automatisch dunkel nach Sonnenuntergang per Offline-Sonnenstandsformel & im Tunnel per Lichtsensor/Fahrzeuglicht, *Immer hell*, *Immer dunkel*).
 
 - 🚗 **Android Auto Integration:**
   - **GPU-Vektor-Kartenoberfläche (`CarMapSurfaceRenderer` mit MapLibre Native):** Rendert OpenFreeMap-Vektorkarten per `VirtualDisplay` + `Presentation` (`TextureView`-Modus) direkt auf das Fahrzeugdisplay – gestochen scharfe Schriften, automatischer Tag-/Nachtwechsel, 4 echte Vektor-Nachtschemata (*Graphit*, *Mitternachtsblau*, *Warm-Bernstein*, *Hochkontrast*), aufrecht bleibende Straßennamen im Heading-Up-Modus, dynamischer Auto-Zoom sowie persistente Ausrichtung (*Norden oben* / *Fahrtrichtung oben*).

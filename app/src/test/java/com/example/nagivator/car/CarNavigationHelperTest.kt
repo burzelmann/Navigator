@@ -117,8 +117,9 @@ class CarNavigationHelperTest {
     }
 
     @Test
-    fun nextThemeMode_cyclesSystemLightDark() {
-        assertEquals(AppThemeMode.LIGHT, CarNavigationHelper.nextThemeMode(AppThemeMode.SYSTEM))
+    fun nextThemeMode_cyclesSystemAmbientLightDark() {
+        assertEquals(AppThemeMode.AMBIENT_LIGHT, CarNavigationHelper.nextThemeMode(AppThemeMode.SYSTEM))
+        assertEquals(AppThemeMode.LIGHT, CarNavigationHelper.nextThemeMode(AppThemeMode.AMBIENT_LIGHT))
         assertEquals(AppThemeMode.DARK, CarNavigationHelper.nextThemeMode(AppThemeMode.LIGHT))
         assertEquals(AppThemeMode.SYSTEM, CarNavigationHelper.nextThemeMode(AppThemeMode.DARK))
     }

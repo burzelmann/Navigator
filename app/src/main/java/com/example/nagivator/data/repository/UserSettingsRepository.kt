@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 
 enum class AppThemeMode(val label: String) {
     SYSTEM("System"),
+    AMBIENT_LIGHT("Außenlicht"),
     LIGHT("Immer hell"),
     DARK("Immer dunkel")
 }

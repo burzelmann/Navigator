@@ -78,6 +78,7 @@ class CarQuickSettingsScreen(
 
     private fun themeSubtitle(mode: AppThemeMode): String = when (mode) {
         AppThemeMode.SYSTEM -> "Folgt den Android-Systemeinstellungen"
+        AppThemeMode.AMBIENT_LIGHT -> "Automatisch dunkel nach Sonnenuntergang & im Tunnel"
         AppThemeMode.LIGHT -> "Karte & App immer im hellen Design"
         AppThemeMode.DARK -> "Karte & App immer im dunklen Design"
     }

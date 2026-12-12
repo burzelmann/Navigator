@@ -252,7 +252,8 @@ object CarNavigationHelper {
      * Cycles through theme modes in the order SYSTEM -> LIGHT -> DARK -> SYSTEM.
      */
     fun nextThemeMode(current: AppThemeMode): AppThemeMode = when (current) {
-        AppThemeMode.SYSTEM -> AppThemeMode.LIGHT
+        AppThemeMode.SYSTEM -> AppThemeMode.AMBIENT_LIGHT
+        AppThemeMode.AMBIENT_LIGHT -> AppThemeMode.LIGHT
         AppThemeMode.LIGHT -> AppThemeMode.DARK
         AppThemeMode.DARK -> AppThemeMode.SYSTEM
     }

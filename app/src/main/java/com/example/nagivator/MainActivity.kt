@@ -16,6 +16,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.nagivator.data.repository.AmbientLightMonitor
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.OfflineRoutingRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
@@ -50,9 +52,23 @@ class MainActivity : ComponentActivity() {
             val userSettingsRepo = remember { UserSettingsRepository.getInstance(context) }
             val userSettings by userSettingsRepo.settings.collectAsState()
             val systemInDark = isSystemInDarkTheme()
+            val ambientLightMonitor = remember { AmbientLightMonitor(context) }
+            val isAmbientDark by ambientLightMonitor.isDarkAmbient.collectAsState()
+
+            DisposableEffect(userSettings.themeMode) {
+                if (userSettings.themeMode == AppThemeMode.AMBIENT_LIGHT) {
+                    ambientLightMonitor.start()
+                } else {
+                    ambientLightMonitor.stop()
+                }
+                onDispose {
+                    ambientLightMonitor.stop()
+                }
+            }
 
             val isDarkTheme = when (userSettings.themeMode) {
                 AppThemeMode.SYSTEM -> systemInDark
+                AppThemeMode.AMBIENT_LIGHT -> isAmbientDark
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
             }

@@ -165,6 +165,7 @@ fun ProfileScreen(
                 Text(
                     text = when (settings.themeMode) {
                         AppThemeMode.SYSTEM -> "Folgt den Android-Systemeinstellungen"
+                        AppThemeMode.AMBIENT_LIGHT -> "Schaltet automatisch auf dunkel nach Sonnenuntergang & im Tunnel (Lichtsensor)"
                         AppThemeMode.LIGHT -> "Karte & App immer im hellen Design"
                         AppThemeMode.DARK -> "Karte & App immer im dunklen Graphit-Design"
                     },
@@ -172,17 +173,20 @@ fun ProfileScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    AppThemeMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { viewModel.setThemeMode(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = AppThemeMode.entries.size)
-                        ) {
-                            Text(mode.label)
-                        }
+                            label = { Text(mode.label) }
+                        )
                     }
                 }
 

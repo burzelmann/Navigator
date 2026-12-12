@@ -119,6 +119,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
 
     private var appliedIsDark: Boolean? = null
     private var appliedScheme: MapColorScheme? = null
+    private var lastAmbientThemeCheckMs: Long = 0L
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         val surface = surfaceContainer.surface ?: return
@@ -334,6 +335,13 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
             }
             currentLocation = stabilized
             updateVehicleLayer()
+            if (settings.themeMode == AppThemeMode.AMBIENT_LIGHT) {
+                val nowUptime = SystemClock.uptimeMillis()
+                if (nowUptime - lastAmbientThemeCheckMs >= 60_000L) {
+                    lastAmbientThemeCheckMs = nowUptime
+                    applyThemeAndStyle(forceReload = false)
+                }
+            }
             if (!isOverviewMode) {
                 syncCamera(animate = true)
             }
@@ -414,6 +422,17 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
             AppThemeMode.DARK -> true
             AppThemeMode.LIGHT -> false
             AppThemeMode.SYSTEM -> carContext.isDarkMode
+            AppThemeMode.AMBIENT_LIGHT -> {
+                val loc = currentLocation ?: NavigationStateHolder.currentLocation.value
+                val lat = loc?.latitude ?: 51.5
+                val lon = loc?.longitude ?: 7.0
+                carContext.isDarkMode || com.example.nagivator.domain.SolarPositionHelper.isAstronomicallyDark(
+                    latitude = lat,
+                    longitude = lon,
+                    epochMillis = System.currentTimeMillis(),
+                    previouslyDark = appliedIsDark == true
+                )
+            }
         }
     }
 
