@@ -1,4 +1,3 @@
-Kalender-Ziele in den wahrscheinlichen Zielen:
-• Anstehende Kalendereinträge mit Ortsangabe (zwischen jetzt und Ende des nächsten Tages) erscheinen automatisch in „Vorschläge für jetzt“ auf Smartphone & Android Auto.
-• Filtert Online-Meeting-Links/Platzhalter aus, löst lokale Favoriten offline auf und priorisiert bald beginnende Termine ohne Duplikate.
-• 1-Tap-Freigabe der Kalender-Berechtigung direkt im Favoriten-Tab.
+Kalender-Vorschläge & Favoriten-Reihenfolge verbessert:
+• Kalender-Ziele zeigen jetzt den Terminnamen als Hauptzeile und Uhrzeit + Adresse aus dem Kalender darunter (Smartphone & Android Auto).
+• Im Favoriten-Tab stehen Lieblingsorte und gespeicherte Routen jetzt vor den letzten Fahrten.

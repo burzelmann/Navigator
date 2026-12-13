@@ -347,6 +347,152 @@ fun FavoritesScreen(
                     }
                 }
 
+                // Lieblingsorte Section
+                if (favoritePois.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Lieblingsorte (${favoritePois.size})",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+
+                    items(favoritePois) { poi ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onNavigateToMapWithPoi(poi.latitude, poi.longitude)
+                                }
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        poi.displayTitle,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                },
+                                supportingContent = {
+                                    if (poi.description.isNotBlank()) {
+                                        Text(
+                                            poi.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = PoiIconRegistry.getIcon(poi.iconName),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            editingPoi = poi
+                                            editPoiTitle = poi.title.ifBlank { poi.displayTitle }
+                                            editPoiDesc = poi.description
+                                            editPoiIcon = poi.iconName
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Favorit bearbeiten",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(onClick = { viewModel.toggleFavorite(poi) }) {
+                                            Icon(
+                                                Icons.Default.Favorite,
+                                                contentDescription = "Aus Favoriten entfernen",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = Color.Transparent
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Gespeicherte Routen Section
+                if (favoriteRoutes.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Gespeicherte Routen (${favoriteRoutes.size})",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+
+                    items(favoriteRoutes) { route ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onNavigateToMapWithRoute(route)
+                                }
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        route.title,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                },
+                                supportingContent = {
+                                    val distKm = "%.1f km".format(route.distanceMeters / 1000.0)
+                                    val durationMins = (route.durationSeconds / 60.0).toInt()
+                                    Text(
+                                        "$distKm • $durationMins Min.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
+                                leadingContent = {
+                                    Icon(
+                                        imageVector = if (route.travelMode == "FOOT") Icons.AutoMirrored.Filled.DirectionsWalk else Icons.Default.DirectionsCar,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            editingRoute = route
+                                            editRouteTitle = route.title
+                                        }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Route umbenennen",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(onClick = { viewModel.deleteRoute(route) }) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Route löschen",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                },
+                                colors = ListItemDefaults.colors(
+                                    containerColor = Color.Transparent
+                                )
+                            )
+                        }
+                    }
+                }
+
                 // Letzte Fahrten (Nochmal starten / Rückweg starten)
                 if (recentTrips.isNotEmpty()) {
                     item {
@@ -445,152 +591,6 @@ fun FavoritesScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-
-                // Gespeicherte Routen Section
-                if (favoriteRoutes.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Gespeicherte Routen (${favoriteRoutes.size})",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-
-                    items(favoriteRoutes) { route ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onNavigateToMapWithRoute(route)
-                                }
-                        ) {
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        route.title,
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                },
-                                supportingContent = {
-                                    val distKm = "%.1f km".format(route.distanceMeters / 1000.0)
-                                    val durationMins = (route.durationSeconds / 60.0).toInt()
-                                    Text(
-                                        "$distKm • $durationMins Min.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                leadingContent = {
-                                    Icon(
-                                        imageVector = if (route.travelMode == "FOOT") Icons.AutoMirrored.Filled.DirectionsWalk else Icons.Default.DirectionsCar,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                trailingContent = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = {
-                                            editingRoute = route
-                                            editRouteTitle = route.title
-                                        }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Route umbenennen",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        IconButton(onClick = { viewModel.deleteRoute(route) }) {
-                                            Icon(
-                                                Icons.Default.Delete,
-                                                contentDescription = "Route löschen",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = Color.Transparent
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Lieblingsorte Section
-                if (favoritePois.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "Lieblingsorte (${favoritePois.size})",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-
-                    items(favoritePois) { poi ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onNavigateToMapWithPoi(poi.latitude, poi.longitude)
-                                }
-                        ) {
-                            ListItem(
-                                headlineContent = {
-                                    Text(
-                                        poi.displayTitle,
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                },
-                                supportingContent = {
-                                    if (poi.description.isNotBlank()) {
-                                        Text(
-                                            poi.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                },
-                                leadingContent = {
-                                    Icon(
-                                        imageVector = PoiIconRegistry.getIcon(poi.iconName),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                trailingContent = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = {
-                                            editingPoi = poi
-                                            editPoiTitle = poi.title.ifBlank { poi.displayTitle }
-                                            editPoiDesc = poi.description
-                                            editPoiIcon = poi.iconName
-                                        }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = "Favorit bearbeiten",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                        IconButton(onClick = { viewModel.toggleFavorite(poi) }) {
-                                            Icon(
-                                                Icons.Default.Favorite,
-                                                contentDescription = "Aus Favoriten entfernen",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                },
-                                colors = ListItemDefaults.colors(
-                                    containerColor = Color.Transparent
-                                )
-                            )
                         }
                     }
                 }

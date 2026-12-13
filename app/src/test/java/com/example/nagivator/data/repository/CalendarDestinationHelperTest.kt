@@ -59,22 +59,35 @@ class CalendarDestinationHelperTest {
     }
 
     @Test
-    fun `formatEventReason renders German day and time cleanly`() {
+    fun `formatEventDisplayTitle and formatEventReason show title as headline and time plus calendar address below`() {
         val now = millisAt(2026, Calendar.DECEMBER, 12, 16, 15)
         val todayEvening = millisAt(2026, Calendar.DECEMBER, 12, 18, 30)
         val tomorrowMorning = millisAt(2026, Calendar.DECEMBER, 13, 9, 15)
 
         assertEquals(
-            "Heute 18:30 • Zahnarzt",
-            CalendarDestinationHelper.formatEventReason("Zahnarzt", todayEvening, now, false, berlinTz)
+            "Zahnarzt",
+            CalendarDestinationHelper.formatEventDisplayTitle("Zahnarzt", "Marktstraße 12\n47546 Kalkar")
         )
         assertEquals(
-            "Morgen 09:15 • Fußball",
-            CalendarDestinationHelper.formatEventReason("Fußball", tomorrowMorning, now, false, berlinTz)
+            "Marktstraße 12, 47546 Kalkar",
+            CalendarDestinationHelper.formatEventDisplayTitle("", "Marktstraße 12\n47546 Kalkar")
+        )
+
+        assertEquals(
+            "Heute 18:30 • Marktstraße 12, 47546 Kalkar",
+            CalendarDestinationHelper.formatEventReason("Zahnarzt", "Marktstraße 12\n47546 Kalkar", todayEvening, now, false, berlinTz)
         )
         assertEquals(
-            "Morgen (ganztägig) • Ausflug",
-            CalendarDestinationHelper.formatEventReason("Ausflug", tomorrowMorning, now, true, berlinTz)
+            "Morgen 09:15 • Stadionweg 5, Kleve",
+            CalendarDestinationHelper.formatEventReason("Fußball", "Stadionweg 5, Kleve", tomorrowMorning, now, false, berlinTz)
+        )
+        assertEquals(
+            "Morgen (ganztägig) • Xanten",
+            CalendarDestinationHelper.formatEventReason("Ausflug", "Xanten", tomorrowMorning, now, true, berlinTz)
+        )
+        assertEquals(
+            "Termin: Heute 18:30",
+            CalendarDestinationHelper.formatEventReason("", "Marktstraße 12, Kalkar", todayEvening, now, false, berlinTz)
         )
     }
 

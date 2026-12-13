@@ -130,13 +130,26 @@ object CalendarDestinationHelper {
     }
 
     /**
-     * Formats a concise German reason line such as:
-     * - "Heute 18:00 • Zahnarzt"
-     * - "Morgen 09:30 • Fußball"
-     * - "Morgen (ganztägig) • Ausflug"
+     * Returns the primary display title for a calendar destination:
+     * the event title, falling back to the cleaned calendar location if untitled.
+     */
+    fun formatEventDisplayTitle(title: String, rawLocation: String): String {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isNotEmpty()) return cleanTitle
+        return cleanLocationText(rawLocation)
+    }
+
+    /**
+     * Formats a concise German subtitle containing time + calendar address, e.g.:
+     * - "Heute 18:00 • Marktstraße 12, 47546 Kalkar"
+     * - "Morgen 09:30 • Hauptstraße 5, Kleve"
+     * - "Morgen (ganztägig) • Beispielweg 1, Xanten"
+     * If the event had no title (so the address is already shown as the headline),
+     * avoids repeating the address.
      */
     fun formatEventReason(
         title: String,
+        rawLocation: String,
         beginMs: Long,
         nowMs: Long,
         allDay: Boolean,
@@ -150,8 +163,20 @@ object CalendarDestinationHelper {
             "$dayPrefix ${fmt.format(Date(beginMs))}"
         }
         val cleanTitle = title.trim()
-        return if (cleanTitle.isNotEmpty()) "$timePart • $cleanTitle" else "Termin: $timePart"
+        val cleanLoc = cleanLocationText(rawLocation)
+        return if (cleanTitle.isNotEmpty() && cleanLoc.isNotEmpty()) {
+            "$timePart • $cleanLoc"
+        } else {
+            "Termin: $timePart"
+        }
     }
+
+    private fun cleanLocationText(rawLocation: String): String =
+        rawLocation
+            .replace("\r\n", ", ")
+            .replace("\n", ", ")
+            .replace(Regex(",\\s*,"), ",")
+            .trim()
 
     private fun isSameCalendarDay(aMs: Long, bMs: Long, timeZone: TimeZone): Boolean {
         val calA = Calendar.getInstance(timeZone).apply { timeInMillis = aMs }
@@ -217,7 +242,10 @@ class CalendarDestinationsRepository(
                 if (dist < 150.0) continue
             }
 
-            val displayName = resolved.name.ifBlank { event.rawLocation.trim() }
+            val displayName = CalendarDestinationHelper.formatEventDisplayTitle(
+                title = event.title,
+                rawLocation = event.rawLocation
+            )
             results.add(
                 PredictedDestination(
                     name = displayName,
@@ -226,6 +254,7 @@ class CalendarDestinationsRepository(
                     score = CalendarDestinationHelper.scoreForEvent(event.beginMs, nowMs),
                     reason = CalendarDestinationHelper.formatEventReason(
                         title = event.title,
+                        rawLocation = event.rawLocation,
                         beginMs = event.beginMs,
                         nowMs = nowMs,
                         allDay = event.allDay
