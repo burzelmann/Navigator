@@ -61,7 +61,8 @@ data class UserSettings(
     val parkedCar: ParkedCarLocation? = null,
     val tankerkoenigApiKey: String = "",
     val fuelType: FuelType? = null,
-    val fuelSearchRadiusKm: Int = 10
+    val fuelSearchRadiusKm: Int = 10,
+    val advancedSettingsEnabled: Boolean = false
 ) {
     val isFuelSearchConfigured: Boolean
         get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
@@ -110,6 +111,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val tankerkoenigApiKey = prefs.getString("tankerkoenig_api_key", "").orEmpty().trim()
         val fuelTypeName = prefs.getString("fuel_type", null)
         val fuelSearchRadiusKm = prefs.getInt("fuel_search_radius_km", 10).coerceIn(5, 25)
+        val advancedSettingsEnabled = prefs.getBoolean("advanced_settings_enabled", false)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -181,7 +183,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             parkedCar = parkedCar,
             tankerkoenigApiKey = tankerkoenigApiKey,
             fuelType = fuelType,
-            fuelSearchRadiusKm = fuelSearchRadiusKm
+            fuelSearchRadiusKm = fuelSearchRadiusKm,
+            advancedSettingsEnabled = advancedSettingsEnabled
         )
     }
 
@@ -204,6 +207,11 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val clamped = radiusKm.coerceIn(5, 25)
         prefs.edit().putInt("fuel_search_radius_km", clamped).apply()
         _settings.update { it.copy(fuelSearchRadiusKm = clamped) }
+    }
+
+    fun setAdvancedSettingsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("advanced_settings_enabled", enabled).apply()
+        _settings.update { it.copy(advancedSettingsEnabled = enabled) }
     }
 
     fun setFootSpeed(pref: SpeedPreference) {

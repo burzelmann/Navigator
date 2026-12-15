@@ -1,3 +1,4 @@
-Kalender-Vorschläge & Favoriten-Reihenfolge verbessert:
-• Kalender-Ziele zeigen jetzt den Terminnamen als Hauptzeile und Uhrzeit + Adresse aus dem Kalender darunter (Smartphone & Android Auto).
-• Im Favoriten-Tab stehen Lieblingsorte und gespeicherte Routen jetzt vor den letzten Fahrten.
+Aufgeräumtes Einstellungsmenü:
+• Neue Übersicht mit 2er-Schnellzugriff (Online/Offline & Sprachausgabe) und 4 kompakten Basis-Kategorien samt Live-Status auf einem Bildschirm.
+• Dedizierte Unterseiten für Darstellung & Karte, Sprachausgabe, Navigation und Offline-Karten.
+• Neuer Schalter „Erweiterte Einstellungen“ (Standard: Aus) für Lernfunktionen, Tankerkönig-Tankpreise und Diagnose-Log.

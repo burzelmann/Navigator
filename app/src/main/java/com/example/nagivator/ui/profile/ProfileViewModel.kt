@@ -112,6 +112,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         userSettingsRepository.setTripDiagnosticLogEnabled(enabled)
     }
 
+    fun setAdvancedSettingsEnabled(enabled: Boolean) {
+        userSettingsRepository.setAdvancedSettingsEnabled(enabled)
+    }
+
     fun refreshTripLogCount() {
         _tripLogCount.value = tripLogger.listLogs().size
     }
