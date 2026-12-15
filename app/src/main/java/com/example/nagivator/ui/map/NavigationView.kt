@@ -66,6 +66,7 @@ import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.data.repository.RoadContextRepository
 import com.example.nagivator.domain.EtaShareFormatter
 import com.example.nagivator.domain.NavigationStateHolder
+import com.example.nagivator.domain.TouristGuideController
 import com.example.nagivator.domain.model.RouteResult
 import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
@@ -369,6 +370,55 @@ fun NavigationView(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isOverLimit) Color(0xFFFFCDD2) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // 2c. Compact Tourist Guide Banner above Bottom Cockpit while an announcement plays
+        val navContext = LocalContext.current
+        val touristController = androidx.compose.runtime.remember {
+            TouristGuideController.getInstance(navContext)
+        }
+        val touristAnnouncement by touristController.currentAnnouncement.collectAsState()
+        touristAnnouncement?.let { ann ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomPadding + 124.dp, start = 76.dp, end = 76.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Explore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${ann.side.shortLabel} • ${ann.title}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    IconButton(
+                        onClick = { touristController.dismissCurrentAnnouncement() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Reiseführer ausblenden",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }

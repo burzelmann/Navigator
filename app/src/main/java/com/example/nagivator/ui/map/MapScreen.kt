@@ -578,6 +578,11 @@ fun MapScreen(
                     currentTravelMode = uiState.travelMode,
                     isNavigating = uiState.isNavigating,
                     currentStepIndex = uiState.currentRouteStepIndex,
+                    touristModeEnabled = userSettings.touristModeEnabled,
+                    isOfflineMode = userSettings.offlineModeEnabled,
+                    onToggleTouristMode = {
+                        viewModel.userSettingsRepository.setTouristModeEnabled(!userSettings.touristModeEnabled)
+                    },
                     onSelectAlternativeRoute = { viewModel.selectAlternativeRoute(it) },
                     onModeChange = { mode ->
                         viewModel.setTravelMode(mode)

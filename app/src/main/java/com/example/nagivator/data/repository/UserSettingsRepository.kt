@@ -36,6 +36,17 @@ enum class FuelType(val apiValue: String, val label: String) {
     DIESEL("diesel", "Diesel")
 }
 
+enum class TouristModeFrequency(
+    val label: String,
+    val shortLabel: String,
+    val minIntervalMs: Long,
+    val minDistanceMeters: Double
+) {
+    DISCREET("Dezent (~15 Min.)", "Dezent", 15L * 60_000L, 18_000.0),
+    NORMAL("Normal (~10 Min.)", "Normal", 10L * 60_000L, 12_000.0),
+    FREQUENT("Häufig (~5 Min.)", "Häufig", 5L * 60_000L, 6_000.0)
+}
+
 data class ParkedCarLocation(
     val latitude: Double,
     val longitude: Double,
@@ -62,7 +73,9 @@ data class UserSettings(
     val tankerkoenigApiKey: String = "",
     val fuelType: FuelType? = null,
     val fuelSearchRadiusKm: Int = 10,
-    val advancedSettingsEnabled: Boolean = false
+    val advancedSettingsEnabled: Boolean = false,
+    val touristModeEnabled: Boolean = false,
+    val touristModeFrequency: TouristModeFrequency = TouristModeFrequency.NORMAL
 ) {
     val isFuelSearchConfigured: Boolean
         get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
@@ -112,6 +125,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val fuelTypeName = prefs.getString("fuel_type", null)
         val fuelSearchRadiusKm = prefs.getInt("fuel_search_radius_km", 10).coerceIn(5, 25)
         val advancedSettingsEnabled = prefs.getBoolean("advanced_settings_enabled", false)
+        val touristModeEnabled = prefs.getBoolean("tourist_mode_enabled", false)
+        val touristFreqName = prefs.getString("tourist_mode_frequency", TouristModeFrequency.NORMAL.name)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -165,6 +180,12 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             }
         }
 
+        val touristFrequency = try {
+            TouristModeFrequency.valueOf(touristFreqName ?: TouristModeFrequency.NORMAL.name)
+        } catch (_: Exception) {
+            TouristModeFrequency.NORMAL
+        }
+
         return UserSettings(
             footSpeed = foot,
             carSpeed = car,
@@ -184,7 +205,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             tankerkoenigApiKey = tankerkoenigApiKey,
             fuelType = fuelType,
             fuelSearchRadiusKm = fuelSearchRadiusKm,
-            advancedSettingsEnabled = advancedSettingsEnabled
+            advancedSettingsEnabled = advancedSettingsEnabled,
+            touristModeEnabled = touristModeEnabled,
+            touristModeFrequency = touristFrequency
         )
     }
 
@@ -212,6 +235,16 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
     fun setAdvancedSettingsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("advanced_settings_enabled", enabled).apply()
         _settings.update { it.copy(advancedSettingsEnabled = enabled) }
+    }
+
+    fun setTouristModeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("tourist_mode_enabled", enabled).apply()
+        _settings.update { it.copy(touristModeEnabled = enabled) }
+    }
+
+    fun setTouristModeFrequency(frequency: TouristModeFrequency) {
+        prefs.edit().putString("tourist_mode_frequency", frequency.name).apply()
+        _settings.update { it.copy(touristModeFrequency = frequency) }
     }
 
     fun setFootSpeed(pref: SpeedPreference) {

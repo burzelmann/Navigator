@@ -240,6 +240,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val fuelPriceRepository = com.example.nagivator.data.repository.FuelPriceRepository()
     private var routeWeatherJob: Job? = null
     private val voiceGuidance = CarVoiceGuidance.getInstance(application)
+    private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(application)
     private var phoneTrafficJob: Job? = null
     private val announcedPhoneTrafficIds = mutableSetOf<String>()
 
@@ -344,6 +345,14 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 if (!prompt.isNullOrBlank()) {
                     voiceGuidance.setMuted(_uiState.value.isMuted)
                     voiceGuidance.speak(prompt)
+                }
+                if (state.travelMode == TravelMode.CAR) {
+                    touristGuideController.onNavigationTick(
+                        route = route,
+                        currentLocation = currentLoc,
+                        distanceToNextManeuverMeters = distRes[0],
+                        travelMode = state.travelMode
+                    )
                 }
             }
         }
@@ -1039,6 +1048,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                             newRoute
                         }
                         NavigationStateHolder.startNavigation(finalRoute)
+                        touristGuideController.resetForNewTrip()
                         if (!NavigationStateHolder.isCarNavigationActive) {
                             tripLogger.startTrip("PHONE", finalRoute.totalDistanceMeters, finalRoute.totalDurationSeconds, finalRoute.steps.size)
                         }
@@ -1076,6 +1086,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
         activeRoute?.let {
             NavigationStateHolder.startNavigation(it)
+            touristGuideController.resetForNewTrip()
             if (!NavigationStateHolder.isCarNavigationActive) {
                 tripLogger.startTrip("PHONE", it.totalDistanceMeters, it.totalDurationSeconds, it.steps.size)
             }
@@ -1227,6 +1238,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         NavigationStateHolder.stopNavigation()
+        touristGuideController.resetForNewTrip()
         routeWeatherJob?.cancel()
         if (!NavigationStateHolder.isCarNavigationActive) {
             tripLogger.endTrip("PHONE_STOPPED")

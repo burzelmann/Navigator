@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
@@ -239,6 +240,9 @@ fun RouteCard(
     currentTravelMode: TravelMode,
     isNavigating: Boolean,
     currentStepIndex: Int = 0,
+    touristModeEnabled: Boolean = false,
+    isOfflineMode: Boolean = false,
+    onToggleTouristMode: (() -> Unit)? = null,
     onSelectAlternativeRoute: (RouteResult) -> Unit = {},
     onModeChange: (TravelMode) -> Unit,
     onStartNavigation: () -> Unit,
@@ -406,6 +410,32 @@ fun RouteCard(
                     forecast = routeWeather,
                     isLoading = isLoadingRouteWeather,
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // 1-Tap Tourist Mode Chip for longer car trips (>= 50 km)
+            if (!isNavigating &&
+                currentTravelMode == TravelMode.CAR &&
+                route.totalDistanceMeters >= 50_000.0 &&
+                !isOfflineMode &&
+                onToggleTouristMode != null
+            ) {
+                Spacer(modifier = Modifier.height(10.dp))
+                FilterChip(
+                    selected = touristModeEnabled,
+                    onClick = onToggleTouristMode,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Explore,
+                            contentDescription = null
+                        )
+                    },
+                    label = {
+                        Text(
+                            if (touristModeEnabled) "Reiseführer aktiv"
+                            else "Reiseführer für diese Fahrt"
+                        )
+                    }
                 )
             }
 

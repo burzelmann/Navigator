@@ -56,6 +56,7 @@ class CarNavigationScreen(
     private val learnedRouteRepository = LearnedRouteRepository.getInstance(carContext)
     private val speedProfileRepository = com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(carContext)
     private val tripLogger = com.example.nagivator.data.repository.TripDiagnosticLogger.getInstance(carContext)
+    private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(carContext)
     private val deviationTracker = RouteDeviationTracker()
 
     private var locationJob: Job? = null
@@ -73,6 +74,7 @@ class CarNavigationScreen(
 
     override fun onCreate(owner: LifecycleOwner) {
         NavigationStateHolder.setCarNavigationActive(true)
+        touristGuideController.resetForNewTrip()
         navManager.setNavigationManagerCallback(object : NavigationManagerCallback {
             override fun onStopNavigation() {
                 endNavigation()
@@ -336,6 +338,20 @@ class CarNavigationScreen(
                 if (!prompt.isNullOrBlank()) {
                     voiceGuidance.speak(prompt)
                 }
+
+                touristGuideController.onNavigationTick(
+                    route = route,
+                    currentLocation = loc,
+                    distanceToNextManeuverMeters = distToManeuver,
+                    travelMode = TravelMode.CAR,
+                    onSpokenOnCar = { ann ->
+                        CarToast.makeText(
+                            carContext,
+                            "Reiseführer (${ann.side.shortLabel}): ${ann.title}",
+                            CarToast.LENGTH_LONG
+                        ).show()
+                    }
+                )
             }
         }
 
@@ -553,6 +569,7 @@ class CarNavigationScreen(
 
     private fun endNavigation() {
         surfaceRenderer.setOverviewMode(false)
+        touristGuideController.resetForNewTrip()
         tripLogger.endTrip(if (hasArrived) "ARRIVED" else "USER_STOPPED")
         val currentLoc = NavigationStateHolder.currentLocation.value
         val activeRoute = NavigationStateHolder.activeRoute.value

@@ -59,6 +59,12 @@ class SettingsSummaryFormatterTest {
             "Auto: Schnell • Zu Fuß: Langsam",
             SettingsSummaryFormatter.navigationSummary(settings)
         )
+
+        val withTouristMode = settings.copy(touristModeEnabled = true)
+        assertEquals(
+            "Auto: Schnell • Zu Fuß: Langsam • Reiseführer an",
+            SettingsSummaryFormatter.navigationSummary(withTouristMode)
+        )
     }
 
     @Test

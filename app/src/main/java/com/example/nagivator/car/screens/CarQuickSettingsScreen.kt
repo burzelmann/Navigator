@@ -185,6 +185,7 @@ class CarQuickSettingsScreen(
         val isHeadingUp = settings.carMapPerspective == MapPerspective.HEADING_UP
         val voiceEnabled = !settings.voiceMuted
         val offlineMode = settings.offlineModeEnabled
+        val touristMode = settings.touristModeEnabled
         val carSpeed = settings.carSpeed
 
         val toggleRows = listOf(
@@ -207,6 +208,22 @@ class CarQuickSettingsScreen(
                         userSettingsRepository.setVoiceMuted(!isChecked)
                         invalidate()
                     }.setChecked(voiceEnabled).build()
+                )
+                .build(),
+            Row.Builder()
+                .setTitle("Touristenmodus")
+                .addText(
+                    if (touristMode) {
+                        "Aktiv (${settings.touristModeFrequency.shortLabel}) – Sehenswürdigkeiten links & rechts"
+                    } else {
+                        "Aus – Reiseführer auf langen Strecken"
+                    }
+                )
+                .setToggle(
+                    Toggle.Builder { isChecked ->
+                        userSettingsRepository.setTouristModeEnabled(isChecked)
+                        invalidate()
+                    }.setChecked(touristMode).build()
                 )
                 .build(),
             Row.Builder()

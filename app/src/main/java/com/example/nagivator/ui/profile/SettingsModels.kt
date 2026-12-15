@@ -30,7 +30,8 @@ object SettingsSummaryFormatter {
     }
 
     fun navigationSummary(settings: UserSettings): String {
-        return "Auto: ${settings.carSpeed.label} • Zu Fuß: ${settings.footSpeed.label}"
+        val base = "Auto: ${settings.carSpeed.label} • Zu Fuß: ${settings.footSpeed.label}"
+        return if (settings.touristModeEnabled) "$base • Reiseführer an" else base
     }
 
     fun offlineSummary(

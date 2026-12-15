@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Route
@@ -55,6 +56,7 @@ import com.example.nagivator.data.repository.FuelType
 import com.example.nagivator.data.repository.LearnedRouteRepository
 import com.example.nagivator.data.repository.LearnedSpeedProfile
 import com.example.nagivator.data.repository.MapColorScheme
+import com.example.nagivator.data.repository.TouristModeFrequency
 import com.example.nagivator.data.repository.UserSettings
 import com.example.nagivator.data.repository.VoiceSpeechRate
 import com.example.nagivator.domain.model.SpeedPreference
@@ -314,6 +316,8 @@ fun NavigationSettingsScreen(
     settings: UserSettings,
     onSetCarSpeed: (SpeedPreference) -> Unit,
     onSetFootSpeed: (SpeedPreference) -> Unit,
+    onSetTouristModeEnabled: (Boolean) -> Unit,
+    onSetTouristModeFrequency: (TouristModeFrequency) -> Unit,
     onBack: () -> Unit
 ) {
     SettingsSubScreenScaffold(
@@ -357,6 +361,47 @@ fun NavigationSettingsScreen(
                         Text(pref.label)
                     }
                 }
+            }
+        }
+
+        SettingsSectionCard(
+            title = "Touristenmodus (Reiseführer)",
+            icon = Icons.Default.Explore
+        ) {
+            SettingsSwitchRow(
+                title = "Sehenswürdigkeiten ansagen",
+                subtitle = "Erzählt auf freien Streckenabschnitten (ab 60 km/h) kurz, was links und rechts der Strecke sehenswert ist (Wikipedia).",
+                checked = settings.touristModeEnabled,
+                onCheckedChange = onSetTouristModeEnabled
+            )
+
+            if (settings.touristModeEnabled) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "Häufigkeit der Ansagen",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    TouristModeFrequency.entries.forEachIndexed { index, freq ->
+                        SegmentedButton(
+                            selected = settings.touristModeFrequency == freq,
+                            onClick = { onSetTouristModeFrequency(freq) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = TouristModeFrequency.entries.size
+                            )
+                        ) {
+                            Text(freq.shortLabel)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "${settings.touristModeFrequency.label} • Navigationsansagen haben immer Vorrang. Im Offline-Modus automatisch pausiert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

@@ -10,6 +10,7 @@ import com.example.nagivator.data.repository.LearnedRouteRepository
 import com.example.nagivator.data.repository.LearnedSpeedProfile
 import com.example.nagivator.data.repository.MapColorScheme
 import com.example.nagivator.data.repository.SpeedProfileRepository
+import com.example.nagivator.data.repository.TouristModeFrequency
 import com.example.nagivator.data.repository.TripDiagnosticLogger
 import com.example.nagivator.data.repository.UserSettings
 import com.example.nagivator.data.repository.UserSettingsRepository
@@ -114,6 +115,14 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAdvancedSettingsEnabled(enabled: Boolean) {
         userSettingsRepository.setAdvancedSettingsEnabled(enabled)
+    }
+
+    fun setTouristModeEnabled(enabled: Boolean) {
+        userSettingsRepository.setTouristModeEnabled(enabled)
+    }
+
+    fun setTouristModeFrequency(frequency: TouristModeFrequency) {
+        userSettingsRepository.setTouristModeFrequency(frequency)
     }
 
     fun refreshTripLogCount() {

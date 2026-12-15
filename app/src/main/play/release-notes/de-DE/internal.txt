@@ -1,4 +1,3 @@
-Aufgeräumtes Einstellungsmenü:
-• Neue Übersicht mit 2er-Schnellzugriff (Online/Offline & Sprachausgabe) und 4 kompakten Basis-Kategorien samt Live-Status auf einem Bildschirm.
-• Dedizierte Unterseiten für Darstellung & Karte, Sprachausgabe, Navigation und Offline-Karten.
-• Neuer Schalter „Erweiterte Einstellungen“ (Standard: Aus) für Lernfunktionen, Tankerkönig-Tankpreise und Diagnose-Log.
+Touristenmodus (Reiseführer) für längere Fahrten:
+• Erzählt auf freien Streckenabschnitten (ab 60 km/h) kurz & prägnant per Wikipedia, was links, rechts oder voraus sehenswert ist – Navigationsansagen haben stets Vorrang.
+• Aktivierung per 1-Tap-Chip direkt bei Routen ab 50 km, in Profil → Navigation (inkl. Takt Dezent/Normal/Häufig) sowie in Android Auto → Optionen.

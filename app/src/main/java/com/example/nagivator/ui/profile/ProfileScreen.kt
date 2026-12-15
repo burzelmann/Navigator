@@ -164,6 +164,8 @@ fun ProfileScreen(
                 settings = settings,
                 onSetCarSpeed = viewModel::setCarSpeed,
                 onSetFootSpeed = viewModel::setFootSpeed,
+                onSetTouristModeEnabled = viewModel::setTouristModeEnabled,
+                onSetTouristModeFrequency = viewModel::setTouristModeFrequency,
                 onBack = { activeCategory = null }
             )
 

@@ -24,6 +24,8 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = TextToSpeech(appContext, this)
     private var isReady = false
     private var isMuted = NavigationStateHolder.isMuted.value
+    @Volatile
+    private var isSpeakingTouristInfo = false
     private var lastSpokenText: String = ""
     private var pendingPrompt: String? = null
     private val utteranceCounter = AtomicInteger(0)
@@ -56,23 +58,27 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
                 }
 
                 override fun onDone(utteranceId: String?) {
+                    isSpeakingTouristInfo = false
                     NavigationStateHolder.setSpeaking(false)
                     abandonFocus()
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    isSpeakingTouristInfo = false
                     NavigationStateHolder.setSpeaking(false)
                     abandonFocus()
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
+                    isSpeakingTouristInfo = false
                     NavigationStateHolder.setSpeaking(false)
                     abandonFocus()
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     if (!interrupted) {
+                        isSpeakingTouristInfo = false
                         NavigationStateHolder.setSpeaking(false)
                         abandonFocus()
                     }
@@ -194,8 +200,42 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         val settings = settingsRepository.settings.value
         applyVoiceSettings(settings.voiceName, settings.voiceSpeechRate)
 
+        val preemptTourist = isSpeakingTouristInfo
+        isSpeakingTouristInfo = false
         lastSpokenText = text
-        speakInternal(text, queueMode = TextToSpeech.QUEUE_ADD)
+        val queueMode = if (preemptTourist) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        speakInternal(text, queueMode = queueMode)
+    }
+
+    /**
+     * Speaks a tourist guide announcement only when no navigation guidance is active.
+     * Any subsequent turn-by-turn instruction via [speak] immediately preempts it.
+     */
+    fun speakTouristInfo(text: String): Boolean {
+        if (!isReady || isMuted || text.isBlank() || NavigationStateHolder.isSpeaking.value) {
+            return false
+        }
+        val settings = settingsRepository.settings.value
+        applyVoiceSettings(settings.voiceName, settings.voiceSpeechRate)
+
+        isSpeakingTouristInfo = true
+        val started = speakInternal(
+            text = text,
+            queueMode = TextToSpeech.QUEUE_FLUSH,
+            idPrefix = "tourist_info_"
+        )
+        if (!started) {
+            isSpeakingTouristInfo = false
+        }
+        return started
+    }
+
+    fun stopTouristInfo() {
+        if (!isSpeakingTouristInfo) return
+        isSpeakingTouristInfo = false
+        tts?.stop()
+        NavigationStateHolder.setSpeaking(false)
+        abandonFocus()
     }
 
     /**
@@ -230,16 +270,22 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         speakInternal(text, queueMode = TextToSpeech.QUEUE_FLUSH)
     }
 
-    private fun speakInternal(text: String, queueMode: Int) {
+    private fun speakInternal(
+        text: String,
+        queueMode: Int,
+        idPrefix: String = "car_nav_utterance_"
+    ): Boolean {
         Log.i(TAG, "SPEAK: $text")
         try {
             audioManager.requestAudioFocus(audioFocusRequest)
         } catch (_: Exception) {}
-        val id = "car_nav_utterance_${utteranceCounter.incrementAndGet()}"
+        val id = "$idPrefix${utteranceCounter.incrementAndGet()}"
         val res = tts?.speak(text, queueMode, null, id)
         if (res == TextToSpeech.SUCCESS) {
             NavigationStateHolder.setSpeaking(true)
+            return true
         }
+        return false
     }
 
     private fun abandonFocus() {
@@ -251,6 +297,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     fun setMuted(muted: Boolean) {
         isMuted = muted
         if (muted) {
+            isSpeakingTouristInfo = false
             tts?.stop()
             NavigationStateHolder.setSpeaking(false)
             abandonFocus()
@@ -258,6 +305,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
+        isSpeakingTouristInfo = false
         tts?.stop()
         tts?.shutdown()
         tts = null
