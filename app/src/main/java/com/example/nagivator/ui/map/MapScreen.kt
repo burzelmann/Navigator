@@ -240,6 +240,7 @@ fun MapScreen(
                     viewModel.loadNearbyFuelStations()
                     showFuelStationsDialog = true
                 },
+                onReportClosureAhead = { viewModel.reportRoadBlockedAhead() },
                 onResetNorth = {
                     mapController?.resetNorth()
                 },
@@ -678,6 +679,39 @@ fun MapScreen(
                             selectedIconKey = poiIconInput,
                             onIconSelected = { poiIconInput = it }
                         )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        androidx.compose.material3.HorizontalDivider()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Oder als Straßensperrung / Baustelle markieren:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(7, 14, 30).forEach { days ->
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.markCandidateAsRoadClosure(days)
+                                        poiTitleInput = ""
+                                        poiDescInput = ""
+                                        poiIconInput = "place"
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Sperrung für $days Tage gespeichert",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                                ) {
+                                    Text("${days} T.", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {

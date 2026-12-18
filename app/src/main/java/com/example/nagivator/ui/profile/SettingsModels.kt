@@ -12,6 +12,7 @@ enum class SettingsCategory(
     NAVIGATION("Navigation", false),
     OFFLINE("Offline-Karten & Modus", false),
     LEARNING("Lernfunktionen (Auto)", true),
+    TRAFFIC_CLOSURES("Verkehr & Sperrungen", true),
     FUEL("Tankpreise (Tankerkönig)", true),
     DIAGNOSTICS("Diagnose & Protokolle", true)
 }
@@ -86,15 +87,27 @@ object SettingsSummaryFormatter {
         return "Diagnose-Log $status • $logs"
     }
 
+    fun trafficClosuresSummary(settings: UserSettings, userClosureCount: Int): String {
+        val trafficSource = if (settings.isTomTomTrafficConfigured) "TomTom aktiv" else "Open-Data"
+        val closures = when (userClosureCount) {
+            0 -> "Keine Sperrungen"
+            1 -> "1 eigene Sperrung"
+            else -> "$userClosureCount eigene Sperrungen"
+        }
+        return "$trafficSource • $closures"
+    }
+
     fun advancedToggleSubtitle(
         settings: UserSettings,
         learnedRouteCount: Int,
-        tripLogCount: Int
+        tripLogCount: Int,
+        userClosureCount: Int = 0
     ): String {
         val learningActive = settings.learnPreferredRoutes || settings.learnSpeedProfileEnabled || learnedRouteCount > 0
         val learningTag = if (learningActive) " (aktiv)" else ""
+        val trafficTag = if (settings.isTomTomTrafficConfigured || userClosureCount > 0) " (aktiv)" else ""
         val fuelTag = if (settings.isFuelSearchConfigured) " (aktiv)" else ""
         val diagTag = if (settings.tripDiagnosticLogEnabled || tripLogCount > 0) " (aktiv)" else ""
-        return "Lernfunktionen$learningTag, Tankpreise$fuelTag, Diagnose-Log$diagTag"
+        return "Lernfunktionen$learningTag, Verkehr$trafficTag, Tankpreise$fuelTag, Diagnose$diagTag"
     }
 }

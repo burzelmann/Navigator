@@ -93,6 +93,9 @@ private const val LYR_ACTIVE_ROUTE = "nagivator-active-route-lyr"
 private const val SRC_ROAD_SIGNALS = "nagivator-road-signals-src"
 private const val LYR_ROAD_SIGNALS = "nagivator-road-signals-lyr"
 
+private const val SRC_TRAFFIC_INCIDENTS = "nagivator-traffic-incidents-src"
+private const val LYR_TRAFFIC_INCIDENTS = "nagivator-traffic-incidents-lyr"
+
 private const val SRC_POIS = "nagivator-pois-src"
 private const val LYR_POIS = "nagivator-pois-lyr"
 
@@ -519,7 +522,7 @@ private fun installOverlayLayers(style: Style) {
         )
     )
 
-    // 3. Road Signals & Traffic Incidents
+    // 3. Road Signals & Traffic Incidents (incidents stay visible at overview zooms)
     style.addSource(GeoJsonSource(SRC_ROAD_SIGNALS))
     style.addLayer(
         SymbolLayer(LYR_ROAD_SIGNALS, SRC_ROAD_SIGNALS).withProperties(
@@ -529,6 +532,18 @@ private fun installOverlayLayers(style: Style) {
             PropertyFactory.iconSize(0.85f)
         ).apply {
             minZoom = 14.0f
+        }
+    )
+
+    style.addSource(GeoJsonSource(SRC_TRAFFIC_INCIDENTS))
+    style.addLayer(
+        SymbolLayer(LYR_TRAFFIC_INCIDENTS, SRC_TRAFFIC_INCIDENTS).withProperties(
+            PropertyFactory.iconImage(Expression.get("icon")),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconSize(0.95f)
+        ).apply {
+            minZoom = 8.0f
         }
     )
 
@@ -689,30 +704,32 @@ private fun updateSignalsSource(
     signals: List<RoadSignal>,
     incidents: List<TrafficIncident>
 ) {
-    val src = style.getSourceAs<GeoJsonSource>(SRC_ROAD_SIGNALS) ?: return
-    val features = mutableListOf<Feature>()
-    signals.forEach { sig ->
-        val icon = when (sig.type) {
-            RoadSignalType.TRAFFIC_SIGNALS -> IMG_SIG_TRAFFIC_LIGHT
-            RoadSignalType.STOP -> IMG_SIG_STOP
-            RoadSignalType.GIVE_WAY -> IMG_SIG_GIVE_WAY
-            RoadSignalType.ROUNDABOUT -> IMG_SIG_ROUNDABOUT
-        }
-        features.add(
+    val sigSrc = style.getSourceAs<GeoJsonSource>(SRC_ROAD_SIGNALS)
+    if (sigSrc != null) {
+        val signalFeatures = signals.map { sig ->
+            val icon = when (sig.type) {
+                RoadSignalType.TRAFFIC_SIGNALS -> IMG_SIG_TRAFFIC_LIGHT
+                RoadSignalType.STOP -> IMG_SIG_STOP
+                RoadSignalType.GIVE_WAY -> IMG_SIG_GIVE_WAY
+                RoadSignalType.ROUNDABOUT -> IMG_SIG_ROUNDABOUT
+            }
             Feature.fromGeometry(Point.fromLngLat(sig.longitude, sig.latitude)).apply {
                 addStringProperty("icon", icon)
             }
-        )
+        }
+        sigSrc.setGeoJson(FeatureCollection.fromFeatures(signalFeatures))
     }
-    incidents.forEach { inc ->
-        val icon = if (inc.type == TrafficIncidentType.CLOSURE) IMG_INC_CLOSURE else IMG_INC_WARN
-        features.add(
+
+    val incSrc = style.getSourceAs<GeoJsonSource>(SRC_TRAFFIC_INCIDENTS)
+    if (incSrc != null) {
+        val incidentFeatures = incidents.map { inc ->
+            val icon = if (inc.type == TrafficIncidentType.CLOSURE) IMG_INC_CLOSURE else IMG_INC_WARN
             Feature.fromGeometry(Point.fromLngLat(inc.longitude, inc.latitude)).apply {
                 addStringProperty("icon", icon)
             }
-        )
+        }
+        incSrc.setGeoJson(FeatureCollection.fromFeatures(incidentFeatures))
     }
-    src.setGeoJson(FeatureCollection.fromFeatures(features))
 }
 
 private fun updateUserLocationSource(

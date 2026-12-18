@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.data.local.entity.LearnedRouteEntity
+import com.example.nagivator.data.local.entity.UserRoadClosureEntity
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.LearnedRouteRepository
 import com.example.nagivator.data.repository.LearnedSpeedProfile
@@ -12,6 +13,7 @@ import com.example.nagivator.data.repository.MapColorScheme
 import com.example.nagivator.data.repository.SpeedProfileRepository
 import com.example.nagivator.data.repository.TouristModeFrequency
 import com.example.nagivator.data.repository.TripDiagnosticLogger
+import com.example.nagivator.data.repository.UserRoadClosureRepository
 import com.example.nagivator.data.repository.UserSettings
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.data.repository.VoiceSpeechRate
@@ -28,8 +30,11 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private val learnedRouteRepository = LearnedRouteRepository.getInstance(application)
     private val speedProfileRepository = SpeedProfileRepository.getInstance(application)
     private val tripLogger = TripDiagnosticLogger.getInstance(application)
+    private val userClosureRepository = UserRoadClosureRepository.getInstance(application)
     val settings: StateFlow<UserSettings> = userSettingsRepository.settings
     val learnedRoutes: StateFlow<List<LearnedRouteEntity>> = learnedRouteRepository.allLearnedRoutes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val userClosures: StateFlow<List<UserRoadClosureEntity>> = userClosureRepository.observeActiveClosures()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val speedProfile: StateFlow<LearnedSpeedProfile> = speedProfileRepository.profile
     private val _tripLogCount = MutableStateFlow(tripLogger.listLogs().size)
@@ -123,6 +128,22 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
     fun setTouristModeFrequency(frequency: TouristModeFrequency) {
         userSettingsRepository.setTouristModeFrequency(frequency)
+    }
+
+    fun setTomTomApiKey(apiKey: String) {
+        userSettingsRepository.setTomTomApiKey(apiKey)
+    }
+
+    fun deleteUserClosure(id: Long) {
+        viewModelScope.launch {
+            userClosureRepository.deleteClosure(id)
+        }
+    }
+
+    fun deleteAllUserClosures() {
+        viewModelScope.launch {
+            userClosureRepository.deleteAll()
+        }
     }
 
     fun refreshTripLogCount() {

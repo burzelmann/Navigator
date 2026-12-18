@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -64,6 +65,7 @@ fun ProfileScreen(
 ) {
     val settings by viewModel.settings.collectAsState()
     val learnedRoutes by viewModel.learnedRoutes.collectAsState()
+    val userClosures by viewModel.userClosures.collectAsState()
     val speedProfile by viewModel.speedProfile.collectAsState()
     val tripLogCount by viewModel.tripLogCount.collectAsState()
     val context = LocalContext.current
@@ -130,6 +132,7 @@ fun ProfileScreen(
                 offlineRoutingCount = offlineRoutingCount,
                 offlineTotalMB = offlineTotalMB,
                 learnedRouteCount = learnedRoutes.size,
+                userClosureCount = userClosures.size,
                 speedSamples = speedProfile.totalSamples,
                 tripLogCount = tripLogCount,
                 appVersionText = appVersionText,
@@ -192,6 +195,15 @@ fun ProfileScreen(
                 onBack = { activeCategory = null }
             )
 
+            SettingsCategory.TRAFFIC_CLOSURES -> TrafficClosuresSettingsScreen(
+                settings = settings,
+                userClosures = userClosures,
+                onSetTomTomApiKey = viewModel::setTomTomApiKey,
+                onDeleteUserClosure = viewModel::deleteUserClosure,
+                onDeleteAllUserClosures = viewModel::deleteAllUserClosures,
+                onBack = { activeCategory = null }
+            )
+
             SettingsCategory.FUEL -> FuelSettingsScreen(
                 settings = settings,
                 onSetTankerkoenigApiKey = viewModel::setTankerkoenigApiKey,
@@ -221,6 +233,7 @@ private fun SettingsOverviewContent(
     offlineRoutingCount: Int,
     offlineTotalMB: Double,
     learnedRouteCount: Int,
+    userClosureCount: Int,
     speedSamples: Int,
     tripLogCount: Int,
     appVersionText: String,
@@ -324,7 +337,8 @@ private fun SettingsOverviewContent(
                 subtitle = SettingsSummaryFormatter.advancedToggleSubtitle(
                     settings = settings,
                     learnedRouteCount = learnedRouteCount,
-                    tripLogCount = tripLogCount
+                    tripLogCount = tripLogCount,
+                    userClosureCount = userClosureCount
                 ),
                 checked = settings.advancedSettingsEnabled,
                 onCheckedChange = onToggleAdvancedSettings
@@ -350,6 +364,16 @@ private fun SettingsOverviewContent(
                             speedSamples = speedSamples
                         ),
                         onClick = { onSelectCategory(SettingsCategory.LEARNING) },
+                        showDivider = true
+                    )
+                    SettingsCategoryRow(
+                        icon = iconForCategory(SettingsCategory.TRAFFIC_CLOSURES),
+                        title = SettingsCategory.TRAFFIC_CLOSURES.title,
+                        subtitle = SettingsSummaryFormatter.trafficClosuresSummary(
+                            settings = settings,
+                            userClosureCount = userClosureCount
+                        ),
+                        onClick = { onSelectCategory(SettingsCategory.TRAFFIC_CLOSURES) },
                         showDivider = true
                     )
                     SettingsCategoryRow(
@@ -391,6 +415,7 @@ private fun iconForCategory(category: SettingsCategory): ImageVector = when (cat
     SettingsCategory.NAVIGATION -> Icons.Default.DirectionsCar
     SettingsCategory.OFFLINE -> Icons.Default.Download
     SettingsCategory.LEARNING -> Icons.Default.Route
+    SettingsCategory.TRAFFIC_CLOSURES -> Icons.Default.Block
     SettingsCategory.FUEL -> Icons.Default.LocalGasStation
     SettingsCategory.DIAGNOSTICS -> Icons.Default.BugReport
 }

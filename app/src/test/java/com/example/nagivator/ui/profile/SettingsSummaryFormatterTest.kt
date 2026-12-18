@@ -141,21 +141,40 @@ class SettingsSummaryFormatterTest {
     }
 
     @Test
-    fun `advancedToggleSubtitle highlights active advanced features`() {
-        val allOff = SettingsSummaryFormatter.advancedToggleSubtitle(UserSettings(), 0, 0)
-        assertEquals("Lernfunktionen, Tankpreise, Diagnose-Log", allOff)
+    fun `trafficClosuresSummary reflects open-data, TomTom and local closure count`() {
+        assertEquals(
+            "Open-Data • Keine Sperrungen",
+            SettingsSummaryFormatter.trafficClosuresSummary(UserSettings(), 0)
+        )
+        assertEquals(
+            "Open-Data • 1 eigene Sperrung",
+            SettingsSummaryFormatter.trafficClosuresSummary(UserSettings(), 1)
+        )
+        assertEquals(
+            "TomTom aktiv • 2 eigene Sperrungen",
+            SettingsSummaryFormatter.trafficClosuresSummary(UserSettings(tomtomApiKey = "tt-key"), 2)
+        )
+    }
 
-        val activeFuelAndLog = SettingsSummaryFormatter.advancedToggleSubtitle(
+    @Test
+    fun `advancedToggleSubtitle highlights active advanced features`() {
+        val allOff = SettingsSummaryFormatter.advancedToggleSubtitle(UserSettings(), 0, 0, 0)
+        assertEquals("Lernfunktionen, Verkehr, Tankpreise, Diagnose", allOff)
+
+        val activeFeatures = SettingsSummaryFormatter.advancedToggleSubtitle(
             settings = UserSettings(
+                tomtomApiKey = "tt-key",
                 tankerkoenigApiKey = "key",
                 fuelType = FuelType.DIESEL,
                 tripDiagnosticLogEnabled = true
             ),
             learnedRouteCount = 2,
-            tripLogCount = 1
+            tripLogCount = 1,
+            userClosureCount = 1
         )
-        assertTrue(activeFuelAndLog.contains("Lernfunktionen (aktiv)"))
-        assertTrue(activeFuelAndLog.contains("Tankpreise (aktiv)"))
-        assertTrue(activeFuelAndLog.contains("Diagnose-Log (aktiv)"))
+        assertTrue(activeFeatures.contains("Lernfunktionen (aktiv)"))
+        assertTrue(activeFeatures.contains("Verkehr (aktiv)"))
+        assertTrue(activeFeatures.contains("Tankpreise (aktiv)"))
+        assertTrue(activeFeatures.contains("Diagnose (aktiv)"))
     }
 }

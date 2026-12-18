@@ -36,6 +36,9 @@ object NavigationStateHolder {
     private val _activeTrafficIncidents = MutableStateFlow<List<TrafficIncident>>(emptyList())
     val activeTrafficIncidents: StateFlow<List<TrafficIncident>> = _activeTrafficIncidents.asStateFlow()
 
+    private val _reportClosureAheadTrigger = MutableStateFlow(0L)
+    val reportClosureAheadTrigger: StateFlow<Long> = _reportClosureAheadTrigger.asStateFlow()
+
     @Volatile
     private var isSimulatedLocationActive = false
 
@@ -91,6 +94,10 @@ object NavigationStateHolder {
 
     fun updateTrafficIncidents(incidents: List<TrafficIncident>) {
         _activeTrafficIncidents.value = incidents
+    }
+
+    fun triggerReportClosureAhead() {
+        _reportClosureAheadTrigger.value = System.currentTimeMillis()
     }
 
     fun stopNavigation() {

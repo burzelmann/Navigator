@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
@@ -51,6 +52,7 @@ import com.example.nagivator.car.CarVoiceGuidance
 import com.example.nagivator.car.TtsVoiceOption
 import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.data.local.entity.LearnedRouteEntity
+import com.example.nagivator.data.local.entity.UserRoadClosureEntity
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.FuelType
 import com.example.nagivator.data.repository.LearnedRouteRepository
@@ -815,6 +817,140 @@ fun DiagnosticsSettingsScreen(
                     ) {
                         Text("Löschen")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TrafficClosuresSettingsScreen(
+    settings: UserSettings,
+    userClosures: List<UserRoadClosureEntity>,
+    onSetTomTomApiKey: (String) -> Unit,
+    onDeleteUserClosure: (Long) -> Unit,
+    onDeleteAllUserClosures: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val dateFormat = remember { java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.GERMANY) }
+    SettingsSubScreenScaffold(
+        title = SettingsCategory.TRAFFIC_CLOSURES.title,
+        onBack = onBack
+    ) {
+        SettingsSectionCard(
+            title = "Live-Verkehr (TomTom API)",
+            icon = Icons.Default.DirectionsCar,
+            subtitle = if (settings.isTomTomTrafficConfigured) {
+                "TomTom Traffic Incidents aktiv (kombiniert mit Autobahn GmbH, Verkehr.NRW & NDW)."
+            } else {
+                "Optional: Mit kostenlosem TomTom API-Key (developer.tomtom.com, 2.500 Req/Tag gratis) werden auch lokale Orts- & Landstraßen-Baustellen europaweit erkannt."
+            }
+        ) {
+            var tomtomDraft by remember(settings.tomtomApiKey) {
+                mutableStateOf(settings.tomtomApiKey)
+            }
+            OutlinedTextField(
+                value = tomtomDraft,
+                onValueChange = { tomtomDraft = it },
+                label = { Text("TomTom API-Key") },
+                placeholder = { Text("Optionaler persönlicher Key") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onSetTomTomApiKey(tomtomDraft)
+                        Toast.makeText(
+                            context,
+                            if (tomtomDraft.isBlank()) "TomTom API-Key entfernt" else "TomTom API-Key gespeichert",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Speichern")
+                }
+                if (settings.tomtomApiKey.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            tomtomDraft = ""
+                            onSetTomTomApiKey("")
+                            Toast.makeText(context, "TomTom API-Key gelöscht", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("Löschen")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Key bleibt ausschließlich lokal auf diesem Gerät.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        SettingsSectionCard(
+            title = "Eigene Straßensperrungen (${userClosures.size})",
+            icon = Icons.Default.Block,
+            subtitle = "Langes Tippen auf die Karte oder 1 Tipp auf das Sperr-Symbol während der Navigation merkt Baustellen lokal mit Ablaufdatum."
+        ) {
+            if (userClosures.isEmpty()) {
+                Text(
+                    text = "Keine aktiven eigenen Sperrungen gespeichert.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                userClosures.forEach { closure ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = closure.label,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Aktiv bis ${dateFormat.format(java.util.Date(closure.expiresAtMs))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { onDeleteUserClosure(closure.id) }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "Sperrung löschen",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onDeleteAllUserClosures()
+                        Toast.makeText(context, "Alle eigenen Sperrungen gelöscht", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Alle eigenen Sperrungen löschen")
                 }
             }
         }

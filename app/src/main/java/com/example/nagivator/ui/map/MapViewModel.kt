@@ -32,10 +32,14 @@ import com.example.nagivator.data.repository.OfflineSearchIndexRepository
 import com.example.nagivator.data.repository.OrientationRepository
 import com.example.nagivator.data.repository.PoiRepository
 import com.example.nagivator.data.repository.RoutingRepository
+import com.example.nagivator.data.repository.TrafficRepository
 import com.example.nagivator.data.repository.TripHistoryRepository
+import com.example.nagivator.data.repository.UserRoadClosureRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
+import com.example.nagivator.data.repository.toTrafficIncident
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.RouteResult
+import com.example.nagivator.domain.model.TrafficIncidentType
 import com.example.nagivator.domain.model.TravelMode
 import com.example.nagivator.domain.NavigationStateHolder
 import kotlinx.coroutines.Job
@@ -43,6 +47,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -147,6 +153,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     )
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
+    private val userClosureRepository = UserRoadClosureRepository.getInstance(application)
+
     val pois: StateFlow<List<PoiEntity>> = poiRepository.allPois.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -154,6 +162,18 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        viewModelScope.launch {
+            combine(
+                userClosureRepository.observeActiveClosures(),
+                NavigationStateHolder.isNavigating
+            ) { closures, isNav ->
+                closures to isNav
+            }.collect { (closures, isNav) ->
+                if (!isNav && _uiState.value.activeRoute == null) {
+                    NavigationStateHolder.updateTrafficIncidents(closures.map { it.toTrafficIncident() })
+                }
+            }
+        }
         viewModelScope.launch {
             poiRepository.allPois.collect { allDbPois ->
                 val currentSelected = _uiState.value.selectedPoi
@@ -592,11 +612,21 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 learnedPreference = learnedPref
             )
             result.onSuccess { routes ->
-                val primary = routes.firstOrNull()
+                val rawPrimary = routes.firstOrNull()
+                val checkedRoutes = if (rawPrimary != null && mode == TravelMode.CAR) {
+                    resolvePreRouteClosures(
+                        routes = routes,
+                        waypoints = listOf(start, destination),
+                        carSpeedPref = carPref
+                    )
+                } else {
+                    routes
+                }
+                val primary = checkedRoutes.firstOrNull()
                 _uiState.update {
                     it.copy(
                         activeRoute = primary,
-                        alternativeRoutes = routes,
+                        alternativeRoutes = checkedRoutes,
                         isCalculatingRoute = false
                     )
                 }
@@ -843,6 +873,117 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissNewPoiCandidate() {
         _uiState.update { it.copy(newPoiCandidate = null) }
+    }
+
+    fun markCandidateAsRoadClosure(durationDays: Int = 14) {
+        val candidate = _uiState.value.newPoiCandidate ?: return
+        _uiState.update { it.copy(newPoiCandidate = null) }
+        viewModelScope.launch {
+            val geocodedName = if (!UserSettingsRepository.isOfflineModeEnabled) {
+                withTimeoutOrNull(2_000L) {
+                    routingRepository.reverseGeocode(candidate.latitude, candidate.longitude)
+                        .getOrNull()?.name?.takeIf { it.isNotBlank() }
+                }
+            } else null
+            val label = geocodedName ?: "Sperrung (%.4f, %.4f)".format(candidate.latitude, candidate.longitude)
+            val closure = userClosureRepository.addClosure(
+                label = label,
+                latitude = candidate.latitude,
+                longitude = candidate.longitude,
+                durationDays = durationDays
+            )
+            val activeIncidents = userClosureRepository.getActiveClosuresOnce().map { it.toTrafficIncident() }
+            NavigationStateHolder.updateTrafficIncidents(activeIncidents)
+
+            // If a car route is currently active/previewed and hits this closure, re-route around it
+            val state = _uiState.value
+            val route = state.activeRoute
+            if (route != null && route.mode == TravelMode.CAR &&
+                CarNavigationHelper.distanceToPolyline(
+                    LocationPoint(closure.latitude, closure.longitude),
+                    route.geometryPoints
+                ).first <= 220f
+            ) {
+                handlePhoneClosureReroute(closure.toTrafficIncident(), route)
+            }
+        }
+    }
+
+    fun reportRoadBlockedAhead(durationDays: Int = 14) {
+        val state = _uiState.value
+        val route = state.activeRoute ?: return
+        val currentLoc = state.currentLocation ?: NavigationStateHolder.currentLocation.value ?: return
+        viewModelScope.launch {
+            val blockedPoint = CarNavigationHelper.pointAheadOnPolyline(
+                currentLocation = currentLoc,
+                polyline = route.geometryPoints,
+                aheadMeters = 280.0
+            )
+            val currentStep = route.steps.getOrNull(state.currentRouteStepIndex)
+            val roadLabel = currentStep?.roadRef?.ifBlank { currentStep.roadName }.orEmpty()
+                .ifBlank { "Sperrung voraus" }
+            val saved = userClosureRepository.addClosure(
+                label = roadLabel,
+                latitude = blockedPoint.latitude,
+                longitude = blockedPoint.longitude,
+                durationDays = durationDays
+            )
+            val closureIncident = saved.toTrafficIncident()
+            announcedPhoneTrafficIds.add(closureIncident.id)
+            NavigationStateHolder.updateTrafficIncidents(
+                (NavigationStateHolder.activeTrafficIncidents.value + closureIncident).distinctBy { it.id }
+            )
+            handlePhoneClosureReroute(closureIncident, route)
+        }
+    }
+
+    private suspend fun resolvePreRouteClosures(
+        routes: List<RouteResult>,
+        waypoints: List<LocationPoint>,
+        carSpeedPref: com.example.nagivator.domain.model.SpeedPreference
+    ): List<RouteResult> {
+        val primary = routes.firstOrNull() ?: return routes
+        val userClosures = userClosureRepository.getActiveClosuresOnce().map { it.toTrafficIncident() }
+        val incidents = withTimeoutOrNull(3_500L) {
+            runCatching { trafficRepository.fetchIncidentsOnRoute(primary, userClosures) }.getOrNull()
+        } ?: emptyList()
+
+        if (incidents.isNotEmpty()) {
+            NavigationStateHolder.updateTrafficIncidents(incidents)
+        }
+
+        val blockingIncidents = incidents
+            .filter { it.type == TrafficIncidentType.CLOSURE || it.isBlocked }
+        val blockingPoints = blockingIncidents.map { LocationPoint(it.latitude, it.longitude) }
+        if (blockingPoints.isEmpty()) return routes
+
+        val cleanAlternative = RoutingRepository.selectRouteAvoidingAllPoints(
+            candidates = routes,
+            blockedPoints = blockingPoints,
+            avoidanceRadiusMeters = 220f
+        )
+        if (cleanAlternative != null) {
+            return listOf(cleanAlternative) + routes.filter { it !== cleanAlternative }
+        }
+
+        val hasUserClosure = blockingIncidents.any { it.source == "Eigene Sperrung" }
+        val detour = withTimeoutOrNull(6_000L) {
+            routingRepository.getAlternativeRouteAvoidingAll(
+                waypoints = waypoints,
+                blockedPoints = blockingPoints,
+                mode = TravelMode.CAR,
+                carSpeedPref = carSpeedPref
+            ).getOrNull()
+        }
+        if (detour != null && TrafficRepository.isPlausibleClosureDetour(
+                detour.totalDistanceMeters,
+                primary.totalDistanceMeters,
+                isUserReportedClosure = hasUserClosure
+            )
+        ) {
+            return listOf(detour) + routes
+        }
+        return routes
     }
 
     fun saveCandidateAsPoi(title: String, description: String = "", iconName: String = "place", isFavorite: Boolean = true) {
@@ -1112,7 +1253,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 if (!state.isNavigating || route == null) break
                 // Only poll on phone when CAR mode and Android Auto isn't already polling
                 if (route.mode == TravelMode.CAR && !NavigationStateHolder.isCarNavigationActive) {
-                    val incidents = runCatching { trafficRepository.fetchIncidentsOnRoute(route) }.getOrNull()
+                    val userClosures = userClosureRepository.getActiveClosuresOnce().map { it.toTrafficIncident() }
+                    val incidents = runCatching {
+                        trafficRepository.fetchIncidentsOnRoute(route, userClosures)
+                    }.getOrNull()
                     if (incidents != null) {
                         NavigationStateHolder.updateTrafficIncidents(incidents)
                         val firstClosure = incidents.firstOrNull {
@@ -1163,9 +1307,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             listOf(start, dest)
         }
         val carPref = userSettingsRepository.settings.value.carSpeed
-        val detour = routingRepository.getAlternativeRouteAvoiding(
+        val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
+            .map { LocationPoint(it.latitude, it.longitude) }
+        val allBlockedPoints = (listOf(LocationPoint(closure.latitude, closure.longitude)) + activeUserClosurePoints)
+            .distinctBy { "${it.latitude},${it.longitude}" }
+        val detour = routingRepository.getAlternativeRouteAvoidingAll(
             waypoints = remainingWaypoints,
-            blockedPoint = LocationPoint(closure.latitude, closure.longitude),
+            blockedPoints = allBlockedPoints,
             mode = TravelMode.CAR,
             carSpeedPref = carPref
         ).getOrNull()
@@ -1173,7 +1321,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         if (detour != null &&
             com.example.nagivator.data.repository.TrafficRepository.isPlausibleClosureDetour(
                 detour.totalDistanceMeters,
-                currentRoute.totalDistanceMeters
+                currentRoute.totalDistanceMeters,
+                isUserReportedClosure = closure.source == "Eigene Sperrung"
             )
         ) {
             NavigationStateHolder.updateRoute(detour)
@@ -1181,6 +1330,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     activeRoute = detour,
+                    alternativeRoutes = if (!it.isNavigating) listOf(detour) else it.alternativeRoutes,
                     currentRouteStepIndex = 0
                 )
             }

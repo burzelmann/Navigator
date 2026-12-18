@@ -264,11 +264,30 @@ class RoutingRepository {
 
     /**
      * Attempts to compute an alternative driving route that avoids [blockedPoint] (e.g. an Autobahn closure).
-     * First evaluates OSRM `alternatives=true`; if all alternatives pass the closure, computes a lateral detour via-point.
+     * Delegates to [getAlternativeRouteAvoidingAll].
      */
     suspend fun getAlternativeRouteAvoiding(
         waypoints: List<LocationPoint>,
         blockedPoint: LocationPoint,
+        mode: TravelMode = TravelMode.CAR,
+        carSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
+        avoidanceRadiusMeters: Float = 220f
+    ): Result<RouteResult> = getAlternativeRouteAvoidingAll(
+        waypoints = waypoints,
+        blockedPoints = listOf(blockedPoint),
+        mode = mode,
+        carSpeedPref = carSpeedPref,
+        avoidanceRadiusMeters = avoidanceRadiusMeters
+    )
+
+    /**
+     * Computes a driving route avoiding all [blockedPoints]:
+     * 1. Evaluates OSRM `alternatives=true` first.
+     * 2. Falls back to perpendicular detour via-points on both sides of the first blocked point.
+     */
+    suspend fun getAlternativeRouteAvoidingAll(
+        waypoints: List<LocationPoint>,
+        blockedPoints: List<LocationPoint>,
         mode: TravelMode = TravelMode.CAR,
         carSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
         avoidanceRadiusMeters: Float = 220f
@@ -292,25 +311,61 @@ class RoutingRepository {
             val parsedAlternatives = response.routes.map {
                 parseOsrmRoute(it, waypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
             }
-            val cleanAlternative = selectRouteAvoidingPoint(parsedAlternatives, blockedPoint, avoidanceRadiusMeters)
+            val cleanAlternative = selectRouteAvoidingAllPoints(
+                candidates = parsedAlternatives,
+                blockedPoints = blockedPoints,
+                avoidanceRadiusMeters = avoidanceRadiusMeters
+            )
             if (cleanAlternative != null) {
                 return@runCatching cleanAlternative
             }
 
-            // 2. Fallback: lateral detour via-point (~3.5 km perpendicular to start->dest at blockedPoint)
+            // 2. Fallback: parallel 2-point bypass corridors around primary closure on both sides
+            val primaryBlocked = blockedPoints.firstOrNull()
+                ?: throw IllegalStateException("Keine Sperrpunkte angegeben")
             val start = waypoints.first()
             val dest = waypoints.last()
-            val detourVia = computeDetourViaPoint(start, dest, blockedPoint)
-            val detourWaypoints = listOf(start, detourVia, dest)
-            val detourCoords = detourWaypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-            val detourResp = fetchOsrmWithBearingFallback(
-                profile = osrmProfile,
-                coordinates = detourCoords,
-                bearings = buildOsrmBearingsParam(detourWaypoints, mode)
+            val directDistMeters = CarNavigationHelper.haversineMeters(
+                start.latitude, start.longitude,
+                dest.latitude, dest.longitude
             )
-            val detourRoute = detourResp.routes.firstOrNull()
-                ?: throw IllegalStateException("Keine Ausweichroute verfügbar")
-            parseOsrmRoute(detourRoute, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
+            val bypassStages = if (directDistMeters < 25_000.0) {
+                listOf(0.012 to 0.004, 0.020 to 0.010)
+            } else {
+                listOf(0.025 to 0.012, 0.042 to 0.020)
+            }
+
+            val detourCandidates = mutableListOf<RouteResult>()
+            for ((offsetDeg, spanDeg) in bypassStages) {
+                for (sideSign in listOf(1.0, -1.0)) {
+                    val (v1, v2) = computeBypassCorridorPoints(
+                        start = start,
+                        dest = dest,
+                        blocked = primaryBlocked,
+                        sideSign = sideSign,
+                        offsetDeg = offsetDeg,
+                        spanDeg = spanDeg
+                    )
+                    val detourWaypoints = listOf(start, v1, v2, dest)
+                    val detourCoords = detourWaypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
+                    val detourResp = runCatching {
+                        fetchOsrmWithBearingFallback(
+                            profile = osrmProfile,
+                            coordinates = detourCoords,
+                            bearings = buildOsrmBearingsParam(detourWaypoints, mode)
+                        )
+                    }.getOrNull() ?: continue
+                    detourResp.routes.firstOrNull()?.let { r ->
+                        detourCandidates.add(parseOsrmRoute(r, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref))
+                    }
+                }
+                val clean = selectRouteAvoidingAllPoints(detourCandidates, blockedPoints, avoidanceRadiusMeters)
+                if (clean != null) {
+                    return@runCatching clean
+                }
+            }
+
+            throw IllegalStateException("Keine Ausweichroute ohne Sperrung verfügbar")
         }
     }
 
@@ -505,11 +560,22 @@ class RoutingRepository {
             candidates: List<RouteResult>,
             blockedPoint: LocationPoint,
             avoidanceRadiusMeters: Float = 220f
+        ): RouteResult? = selectRouteAvoidingAllPoints(
+            candidates = candidates,
+            blockedPoints = listOf(blockedPoint),
+            avoidanceRadiusMeters = avoidanceRadiusMeters
+        )
+
+        fun selectRouteAvoidingAllPoints(
+            candidates: List<RouteResult>,
+            blockedPoints: List<LocationPoint>,
+            avoidanceRadiusMeters: Float = 220f
         ): RouteResult? {
             return candidates
                 .filter { route ->
-                    route.geometryPoints.size >= 2 &&
-                        CarNavigationHelper.distanceToPolyline(blockedPoint, route.geometryPoints).first > avoidanceRadiusMeters
+                    route.geometryPoints.size >= 2 && blockedPoints.all { pt ->
+                        CarNavigationHelper.distanceToPolyline(pt, route.geometryPoints).first > avoidanceRadiusMeters
+                    }
                 }
                 .minByOrNull { it.totalDurationSeconds }
         }
@@ -531,6 +597,38 @@ class RoutingRepository {
                 longitude = blocked.longitude + perpLon * offsetDeg,
                 name = "Ausweichpunkt"
             )
+        }
+
+        /**
+         * Builds two parallel bypass via-points flanking [blocked] along the [start]->[dest]
+         * direction so OSRM routes cleanly around [blocked] instead of turning back onto it.
+         */
+        fun computeBypassCorridorPoints(
+            start: LocationPoint,
+            dest: LocationPoint,
+            blocked: LocationPoint,
+            sideSign: Double,
+            offsetDeg: Double,
+            spanDeg: Double
+        ): Pair<LocationPoint, LocationPoint> {
+            val dLat = dest.latitude - start.latitude
+            val dLon = dest.longitude - start.longitude
+            val len = kotlin.math.hypot(dLat, dLon).coerceAtLeast(1e-5)
+            val uLat = dLat / len
+            val uLon = dLon / len
+            val perpLat = -uLon
+            val perpLon = uLat
+            val v1 = LocationPoint(
+                latitude = blocked.latitude - uLat * spanDeg + perpLat * offsetDeg * sideSign,
+                longitude = blocked.longitude - uLon * spanDeg + perpLon * offsetDeg * sideSign,
+                name = "Umleitung 1"
+            )
+            val v2 = LocationPoint(
+                latitude = blocked.latitude + uLat * spanDeg + perpLat * offsetDeg * sideSign,
+                longitude = blocked.longitude + uLon * spanDeg + perpLon * offsetDeg * sideSign,
+                name = "Umleitung 2"
+            )
+            return v1 to v2
         }
     }
 

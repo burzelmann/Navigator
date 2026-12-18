@@ -1,3 +1,4 @@
-Touristenmodus (Reiseführer) für längere Fahrten:
-• Erzählt auf freien Streckenabschnitten (ab 60 km/h) kurz & prägnant per Wikipedia, was links, rechts oder voraus sehenswert ist – Navigationsansagen haben stets Vorrang.
-• Aktivierung per 1-Tap-Chip direkt bei Routen ab 50 km, in Profil → Navigation (inkl. Takt Dezent/Normal/Häufig) sowie in Android Auto → Optionen.
+Lokale Baustellen & Sperrungen deutlich verbessert:
+• Optionaler TomTom Traffic API-Key (lokal unter Profil → Erweitert → Verkehr & Sperrungen) für lokale Sperrungen, Baustellen & Staus europaweit.
+• Eigene Sperrungen mit Ablaufdatum (7/14/30 Tage per Long-Click oder 1-Tap „Straße voraus gesperrt“ in Navigation & Android Auto).
+• Neue verkehr.nrw-Außerorts-Layer, Vorab-Prüfung & 2-Punkt-Umleitung.

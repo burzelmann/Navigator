@@ -309,5 +309,59 @@ object CarNavigationHelper {
         }
         return maxOf(baseZoom, maneuverZoom)
     }
+
+    /**
+     * Finds a point approximately [aheadMeters] forward along [polyline] starting from
+     * the vertex closest to [currentLocation]. Falls back to a bearing projection when
+     * the polyline ends earlier or is empty.
+     */
+    fun pointAheadOnPolyline(
+        currentLocation: LocationPoint,
+        polyline: List<LocationPoint>,
+        aheadMeters: Double = 280.0
+    ): LocationPoint {
+        if (polyline.size >= 2) {
+            var closestIdx = 0
+            var minDist = Double.POSITIVE_INFINITY
+            for (i in polyline.indices) {
+                val d = haversineMeters(
+                    currentLocation.latitude, currentLocation.longitude,
+                    polyline[i].latitude, polyline[i].longitude
+                )
+                if (d < minDist) {
+                    minDist = d
+                    closestIdx = i
+                }
+            }
+            if (closestIdx < polyline.lastIndex) {
+                var accumulated = 0.0
+                for (i in closestIdx until polyline.lastIndex) {
+                    val segStart = polyline[i]
+                    val segEnd = polyline[i + 1]
+                    val segLen = haversineMeters(
+                        segStart.latitude, segStart.longitude,
+                        segEnd.latitude, segEnd.longitude
+                    )
+                    if (accumulated + segLen >= aheadMeters && segLen > 1.0) {
+                        val frac = ((aheadMeters - accumulated) / segLen).coerceIn(0.0, 1.0)
+                        return LocationPoint(
+                            latitude = segStart.latitude + (segEnd.latitude - segStart.latitude) * frac,
+                            longitude = segStart.longitude + (segEnd.longitude - segStart.longitude) * frac
+                        )
+                    }
+                    accumulated += segLen
+                }
+                return polyline.last()
+            }
+        }
+        val rad = Math.toRadians(currentLocation.bearing.toDouble())
+        val dLatDeg = (aheadMeters * cos(rad)) / 111_320.0
+        val cosLat = cos(Math.toRadians(currentLocation.latitude)).coerceAtLeast(0.2)
+        val dLonDeg = (aheadMeters * sin(rad)) / (111_320.0 * cosLat)
+        return LocationPoint(
+            latitude = currentLocation.latitude + dLatDeg,
+            longitude = currentLocation.longitude + dLonDeg
+        )
+    }
 }
 

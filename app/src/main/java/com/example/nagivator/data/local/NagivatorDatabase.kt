@@ -12,6 +12,7 @@ import com.example.nagivator.data.local.dao.OfflineSearchPlaceDao
 import com.example.nagivator.data.local.dao.PoiDao
 import com.example.nagivator.data.local.dao.SavedRouteDao
 import com.example.nagivator.data.local.dao.TripHistoryDao
+import com.example.nagivator.data.local.dao.UserRoadClosureDao
 import com.example.nagivator.data.local.entity.CategoryEntity
 import com.example.nagivator.data.local.entity.LearnedRouteEntity
 import com.example.nagivator.data.local.entity.OfflineRegionEntity
@@ -19,6 +20,7 @@ import com.example.nagivator.data.local.entity.OfflineSearchPlaceEntity
 import com.example.nagivator.data.local.entity.PoiEntity
 import com.example.nagivator.data.local.entity.SavedRouteEntity
 import com.example.nagivator.data.local.entity.TripHistoryEntity
+import com.example.nagivator.data.local.entity.UserRoadClosureEntity
 
 @Database(
     entities = [
@@ -28,9 +30,10 @@ import com.example.nagivator.data.local.entity.TripHistoryEntity
         OfflineRegionEntity::class,
         TripHistoryEntity::class,
         LearnedRouteEntity::class,
-        OfflineSearchPlaceEntity::class
+        OfflineSearchPlaceEntity::class,
+        UserRoadClosureEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class NagivatorDatabase : RoomDatabase() {
@@ -40,6 +43,7 @@ abstract class NagivatorDatabase : RoomDatabase() {
     abstract fun tripHistoryDao(): TripHistoryDao
     abstract fun learnedRouteDao(): LearnedRouteDao
     abstract fun offlineSearchPlaceDao(): OfflineSearchPlaceDao
+    abstract fun userRoadClosureDao(): UserRoadClosureDao
 
     companion object {
         @Volatile
@@ -118,6 +122,24 @@ abstract class NagivatorDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_road_closures` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `label` TEXT NOT NULL,
+                        `latitude` REAL NOT NULL,
+                        `longitude` REAL NOT NULL,
+                        `radiusMeters` REAL NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `expiresAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): NagivatorDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -125,7 +147,7 @@ abstract class NagivatorDatabase : RoomDatabase() {
                     NagivatorDatabase::class.java,
                     "nagivator_database"
                 )
-                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                .addMigrations(MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance

@@ -21,6 +21,7 @@ import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.MapColorScheme
 import com.example.nagivator.data.repository.UserSettingsRepository
+import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.SpeedPreference
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
@@ -309,10 +310,30 @@ class CarQuickSettingsScreen(
             }
         }
 
+        val actionRows = if (NavigationStateHolder.isNavigating.value) {
+            listOf(
+                Row.Builder()
+                    .setTitle("Straße voraus gesperrt")
+                    .addText("Merkt Sperrung 14 Tage & berechnet sofort Umleitung")
+                    .setOnClickListener {
+                        NavigationStateHolder.triggerReportClosureAhead()
+                        CarToast.makeText(
+                            carContext,
+                            "Sperrung gemerkt – Umleitung wird berechnet",
+                            CarToast.LENGTH_SHORT
+                        ).show()
+                        screenManager.pop()
+                    }
+                    .build()
+            )
+        } else emptyList()
+
         val limit = maxListItems().coerceAtLeast(6)
-        val togglesToShow = toggleRows.take(limit)
-        val remaining = (limit - togglesToShow.size).coerceAtLeast(0)
-        val choicesToShow = choiceRows.take(remaining)
+        val actionsToShow = actionRows.take(limit)
+        val afterActions = (limit - actionsToShow.size).coerceAtLeast(0)
+        val togglesToShow = toggleRows.take(afterActions)
+        val afterToggles = (afterActions - togglesToShow.size).coerceAtLeast(0)
+        val choicesToShow = choiceRows.take(afterToggles)
 
         val actionStripBuilder = ActionStrip.Builder()
             .addAction(
@@ -351,6 +372,15 @@ class CarQuickSettingsScreen(
             .setTitle("Schnelleinstellungen")
             .setHeaderAction(Action.BACK)
             .setActionStrip(actionStrip)
+
+        if (actionsToShow.isNotEmpty()) {
+            val actionList = ItemList.Builder().apply {
+                actionsToShow.forEach { addItem(it) }
+            }.build()
+            templateBuilder.addSectionedList(
+                SectionedItemList.create(actionList, "Schnellaktion")
+            )
+        }
 
         if (togglesToShow.isNotEmpty()) {
             val toggleList = ItemList.Builder().apply {

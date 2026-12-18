@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.MergeType
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
@@ -85,6 +86,7 @@ fun NavigationView(
     onToggleMute: () -> Unit,
     onToggleOverviewMode: () -> Unit,
     onOpenFuelStations: () -> Unit = {},
+    onReportClosureAhead: () -> Unit = {},
     onResetNorth: () -> Unit,
     onStopNavigation: () -> Unit,
     modifier: Modifier = Modifier
@@ -254,7 +256,7 @@ fun NavigationView(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FloatingActionButton(
                 onClick = onResetNorth,
@@ -313,6 +315,26 @@ fun NavigationView(
                         contentDescription = "Günstig tanken entlang der Route"
                     )
                 }
+            }
+
+            val navToastCtx = LocalContext.current
+            FloatingActionButton(
+                onClick = {
+                    onReportClosureAhead()
+                    android.widget.Toast.makeText(
+                        navToastCtx,
+                        "Sperrung voraus gemerkt – Umleitung wird berechnet",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                },
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Block,
+                    contentDescription = "Straße voraus gesperrt"
+                )
             }
         }
 

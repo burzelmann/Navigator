@@ -28,7 +28,9 @@ import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.data.repository.LearnedRouteRepository
 import com.example.nagivator.data.repository.RoutingRepository
 import com.example.nagivator.data.repository.TrafficRepository
+import com.example.nagivator.data.repository.UserRoadClosureRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
+import com.example.nagivator.data.repository.toTrafficIncident
 import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.RouteDeviationTracker
 import com.example.nagivator.domain.TurnGuidanceEngine
@@ -57,6 +59,7 @@ class CarNavigationScreen(
     private val speedProfileRepository = com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(carContext)
     private val tripLogger = com.example.nagivator.data.repository.TripDiagnosticLogger.getInstance(carContext)
     private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(carContext)
+    private val userClosureRepository = UserRoadClosureRepository.getInstance(carContext)
     private val deviationTracker = RouteDeviationTracker()
 
     private var locationJob: Job? = null
@@ -129,11 +132,22 @@ class CarNavigationScreen(
             }
         }
 
-        // Periodic Autobahn traffic check (warnings + automatic re-routing on closures)
+        // Periodic traffic check (warnings + automatic re-routing on closures)
         trafficJob = lifecycleScope.launch {
             while (isActive && !hasArrived) {
                 checkAutobahnTraffic()
                 delay(TRAFFIC_POLL_INTERVAL_MS)
+            }
+        }
+
+        // Observe 1-tap "Straße voraus gesperrt" requests from Quick Settings
+        var lastHandledReportTs = NavigationStateHolder.reportClosureAheadTrigger.value
+        lifecycleScope.launch {
+            NavigationStateHolder.reportClosureAheadTrigger.collectLatest { ts ->
+                if (ts > lastHandledReportTs && !hasArrived) {
+                    lastHandledReportTs = ts
+                    reportRoadBlockedAhead()
+                }
             }
         }
     }
@@ -147,7 +161,10 @@ class CarNavigationScreen(
 
     private suspend fun checkAutobahnTraffic() {
         val route = NavigationStateHolder.activeRoute.value ?: return
-        val incidents = runCatching { trafficRepository.fetchIncidentsOnRoute(route) }.getOrNull() ?: return
+        val userClosures = userClosureRepository.getActiveClosuresOnce().map { it.toTrafficIncident() }
+        val incidents = runCatching {
+            trafficRepository.fetchIncidentsOnRoute(route, userClosures)
+        }.getOrNull() ?: return
         NavigationStateHolder.updateTrafficIncidents(incidents)
         surfaceRenderer.requestRender()
 
@@ -181,6 +198,36 @@ class CarNavigationScreen(
         }
     }
 
+    private suspend fun reportRoadBlockedAhead() {
+        val route = NavigationStateHolder.activeRoute.value ?: return
+        val loc = NavigationStateHolder.currentLocation.value
+            ?: route.geometryPoints.firstOrNull()
+            ?: return
+        val blockedPoint = CarNavigationHelper.pointAheadOnPolyline(
+            currentLocation = loc,
+            polyline = route.geometryPoints,
+            aheadMeters = 280.0
+        )
+        val stepIndex = NavigationStateHolder.currentStepIndex.value.coerceIn(0, (route.steps.size - 1).coerceAtLeast(0))
+        val currentStep = route.steps.getOrNull(stepIndex)
+        val roadLabel = currentStep?.roadRef?.ifBlank { currentStep.roadName }.orEmpty()
+            .ifBlank { "Sperrung voraus" }
+
+        val saved = userClosureRepository.addClosure(
+            label = roadLabel,
+            latitude = blockedPoint.latitude,
+            longitude = blockedPoint.longitude,
+            durationDays = 14
+        )
+        val incident = saved.toTrafficIncident()
+        announcedIncidentIds.add(incident.id)
+        NavigationStateHolder.updateTrafficIncidents(
+            (NavigationStateHolder.activeTrafficIncidents.value + incident).distinctBy { it.id }
+        )
+        surfaceRenderer.requestRender()
+        handleClosureReroute(incident, route)
+    }
+
     private suspend fun handleClosureReroute(closure: TrafficIncident, currentRoute: RouteResult) {
         val start = NavigationStateHolder.currentLocation.value
             ?: currentRoute.geometryPoints.firstOrNull()
@@ -203,14 +250,23 @@ class CarNavigationScreen(
         }
         try {
             val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
-            val result = routingRepository.getAlternativeRouteAvoiding(
+            val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
+                .map { LocationPoint(it.latitude, it.longitude) }
+            val allBlockedPoints = (listOf(LocationPoint(closure.latitude, closure.longitude)) + activeUserClosurePoints)
+                .distinctBy { "${it.latitude},${it.longitude}" }
+            val result = routingRepository.getAlternativeRouteAvoidingAll(
                 waypoints = remainingWaypoints,
-                blockedPoint = LocationPoint(closure.latitude, closure.longitude),
+                blockedPoints = allBlockedPoints,
                 mode = TravelMode.CAR,
                 carSpeedPref = carPref
             )
             result.onSuccess { newRoute ->
-                if (!TrafficRepository.isPlausibleClosureDetour(newRoute.totalDistanceMeters, currentRoute.totalDistanceMeters)) {
+                if (!TrafficRepository.isPlausibleClosureDetour(
+                        newRoute.totalDistanceMeters,
+                        currentRoute.totalDistanceMeters,
+                        isUserReportedClosure = closure.source == "Eigene Sperrung"
+                    )
+                ) {
                     tripLogger.logEvent("CLOSURE_DETOUR_REJECTED", "road=${closure.roadId} origKm=${"%.1f".format(currentRoute.totalDistanceMeters / 1000.0)} detourKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)}")
                     CarToast.makeText(carContext, "Sperrung voraus – keine sinnvolle Umfahrung gefunden", CarToast.LENGTH_LONG).show()
                     return@onSuccess

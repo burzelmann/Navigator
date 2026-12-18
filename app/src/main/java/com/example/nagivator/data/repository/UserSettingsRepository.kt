@@ -75,10 +75,14 @@ data class UserSettings(
     val fuelSearchRadiusKm: Int = 10,
     val advancedSettingsEnabled: Boolean = false,
     val touristModeEnabled: Boolean = false,
-    val touristModeFrequency: TouristModeFrequency = TouristModeFrequency.NORMAL
+    val touristModeFrequency: TouristModeFrequency = TouristModeFrequency.NORMAL,
+    val tomtomApiKey: String = ""
 ) {
     val isFuelSearchConfigured: Boolean
         get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
+
+    val isTomTomTrafficConfigured: Boolean
+        get() = tomtomApiKey.isNotBlank()
 }
 
 class UserSettingsRepository private constructor(context: Context) : SharedPreferences.OnSharedPreferenceChangeListener {
@@ -93,6 +97,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         isOfflineModeEnabled = _settings.value.offlineModeEnabled
         isLearnSpeedProfileEnabled = _settings.value.learnSpeedProfileEnabled
         isTripDiagnosticLogEnabled = _settings.value.tripDiagnosticLogEnabled
+        tomtomApiKeyCache = _settings.value.tomtomApiKey
         applyMapLibreConnectivity(!_settings.value.offlineModeEnabled)
     }
 
@@ -103,6 +108,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         isOfflineModeEnabled = loaded.offlineModeEnabled
         isLearnSpeedProfileEnabled = loaded.learnSpeedProfileEnabled
         isTripDiagnosticLogEnabled = loaded.tripDiagnosticLogEnabled
+        tomtomApiKeyCache = loaded.tomtomApiKey
         applyMapLibreConnectivity(!loaded.offlineModeEnabled)
     }
 
@@ -127,6 +133,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val advancedSettingsEnabled = prefs.getBoolean("advanced_settings_enabled", false)
         val touristModeEnabled = prefs.getBoolean("tourist_mode_enabled", false)
         val touristFreqName = prefs.getString("tourist_mode_frequency", TouristModeFrequency.NORMAL.name)
+        val tomtomApiKey = prefs.getString("tomtom_api_key", "").orEmpty().trim()
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -207,7 +214,8 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             fuelSearchRadiusKm = fuelSearchRadiusKm,
             advancedSettingsEnabled = advancedSettingsEnabled,
             touristModeEnabled = touristModeEnabled,
-            touristModeFrequency = touristFrequency
+            touristModeFrequency = touristFrequency,
+            tomtomApiKey = tomtomApiKey
         )
     }
 
@@ -245,6 +253,13 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
     fun setTouristModeFrequency(frequency: TouristModeFrequency) {
         prefs.edit().putString("tourist_mode_frequency", frequency.name).apply()
         _settings.update { it.copy(touristModeFrequency = frequency) }
+    }
+
+    fun setTomTomApiKey(apiKey: String) {
+        val cleaned = apiKey.trim()
+        tomtomApiKeyCache = cleaned
+        prefs.edit().putString("tomtom_api_key", cleaned).apply()
+        _settings.update { it.copy(tomtomApiKey = cleaned) }
     }
 
     fun setFootSpeed(pref: SpeedPreference) {
@@ -364,6 +379,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
 
         @Volatile
         var isTripDiagnosticLogEnabled: Boolean = false
+
+        @Volatile
+        var tomtomApiKeyCache: String = ""
 
         fun applyMapLibreConnectivity(connected: Boolean) {
             runCatching {
