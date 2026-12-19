@@ -9,10 +9,14 @@ import com.example.nagivator.data.remote.GeocodingApi
 import com.example.nagivator.data.remote.NominatimApi
 import com.example.nagivator.data.remote.OsrmRoute
 import com.example.nagivator.data.remote.RoutingApi
+import com.example.nagivator.data.remote.ValhallaApi
+import com.example.nagivator.data.remote.ValhallaParser
 import com.example.nagivator.domain.model.GermanManeuverTranslator
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RouteAvoidanceOptions
 import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.RouteStep
+import com.example.nagivator.domain.model.RouteTimePlan
 import com.example.nagivator.domain.model.TravelMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -72,6 +76,21 @@ class RoutingRepository {
             .create(RoutingApi::class.java)
     }
 
+    private val valhallaJson = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        encodeDefaults = true
+    }
+
+    private val valhallaApi: ValhallaApi by lazy {
+        Retrofit.Builder()
+            .baseUrl("https://valhalla1.openstreetmap.de/")
+            .client(okHttpClient)
+            .addConverterFactory(valhallaJson.asConverterFactory(mediaType))
+            .build()
+            .create(ValhallaApi::class.java)
+    }
+
     private val geocodingApi: GeocodingApi by lazy {
         Retrofit.Builder()
             .baseUrl("https://photon.komoot.io/")
@@ -94,7 +113,9 @@ class RoutingRepository {
         waypoints: List<LocationPoint>,
         mode: TravelMode,
         footSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
-        carSpeedPref: SpeedPreference = SpeedPreference.NORMAL
+        carSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
+        avoidance: RouteAvoidanceOptions = UserSettingsRepository.defaultAvoidanceCache,
+        timePlan: RouteTimePlan = RouteTimePlan()
     ): Result<RouteResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (waypoints.size < 2) {
@@ -103,6 +124,20 @@ class RoutingRepository {
 
             val offlineRouting = debugSimulateOfflineRouting || UserSettingsRepository.isOfflineModeEnabled
             if (!offlineRouting) {
+                // 0. For CAR mode with avoidances or planned depart/arrive time, use FOSSGIS Valhalla
+                if (mode == TravelMode.CAR && (avoidance.hasAnyAvoidance || timePlan.isPlanned)) {
+                    val valhallaRoute = runCatching {
+                        val req = ValhallaParser.buildRequest(waypoints, avoidance, timePlan, alternates = 0)
+                        val resp = valhallaApi.getRoute(req)
+                        resp.trip?.let { ValhallaParser.parseTrip(it, waypoints, carSpeedPref) }
+                    }.onFailure { e ->
+                        Log.w("NagivatorRouting", "Valhalla getRoute failed: ${e.message}")
+                    }.getOrNull()
+                    if (valhallaRoute != null && valhallaRoute.geometryPoints.size >= 2) {
+                        return@runCatching valhallaRoute
+                    }
+                }
+
                 // 1. For FOOT mode, try BRouter Hiking engine first
                 if (mode == TravelMode.FOOT) {
                     val brouterResult = getBRouterRoute(waypoints, footSpeedPref)
@@ -153,7 +188,9 @@ class RoutingRepository {
         footSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
         carSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
         maxRoutes: Int = 3,
-        learnedPreference: LearnedRouteEntity? = null
+        learnedPreference: LearnedRouteEntity? = null,
+        avoidance: RouteAvoidanceOptions = UserSettingsRepository.defaultAvoidanceCache,
+        timePlan: RouteTimePlan = RouteTimePlan()
     ): Result<List<RouteResult>> = withContext(Dispatchers.IO) {
         runCatching {
             if (waypoints.size < 2) {
@@ -164,6 +201,30 @@ class RoutingRepository {
 
             val offlineRouting = debugSimulateOfflineRouting || UserSettingsRepository.isOfflineModeEnabled
             if (!offlineRouting) {
+                // 0. For CAR mode with avoidances or planned depart/arrive time, use FOSSGIS Valhalla
+                if (mode == TravelMode.CAR && (avoidance.hasAnyAvoidance || timePlan.isPlanned)) {
+                    val valhallaRoutes = runCatching {
+                        val req = ValhallaParser.buildRequest(
+                            waypoints = waypoints,
+                            avoidance = avoidance,
+                            timePlan = timePlan,
+                            alternates = (maxRoutes - 1).coerceIn(0, 2)
+                        )
+                        val resp = valhallaApi.getRoute(req)
+                        buildList {
+                            resp.trip?.let { add(ValhallaParser.parseTrip(it, waypoints, carSpeedPref)) }
+                            resp.alternates.forEach { alt ->
+                                alt.trip?.let { add(ValhallaParser.parseTrip(it, waypoints, carSpeedPref)) }
+                            }
+                        }.filter { it.geometryPoints.size >= 2 }
+                    }.onFailure { e ->
+                        Log.w("NagivatorRouting", "Valhalla alternatives failed: ${e.message}")
+                    }.getOrDefault(emptyList())
+                    if (valhallaRoutes.isNotEmpty()) {
+                        return@runCatching valhallaRoutes.sortedBy { it.totalDurationSeconds }.take(maxRoutes.coerceAtLeast(1))
+                    }
+                }
+
                 // 1. For FOOT mode, prefer BRouter outdoor trail route as primary
                 if (mode == TravelMode.FOOT) {
                     val brouterResult = getBRouterRoute(waypoints, footSpeedPref)

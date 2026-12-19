@@ -33,7 +33,10 @@ data class RouteResult(
     val elevationPoints: List<Pair<Double, Double>> = emptyList(), // Pair<DistanceMeters, AltitudeMeters>
     val isOfflineFallback: Boolean = false,
     val isLearnedPreference: Boolean = false,
-    val learnedRouteId: Long? = null
+    val learnedRouteId: Long? = null,
+    val hasToll: Boolean = false,
+    val hasHighway: Boolean = false,
+    val hasFerry: Boolean = false
 ) {
     val formattedDistance: String
         get() = if (totalDistanceMeters >= 1000) {

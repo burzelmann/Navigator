@@ -72,7 +72,7 @@ class RouteWeatherRepository {
             val url = "https://api.open-meteo.com/v1/forecast" +
                 "?latitude=$lats&longitude=$lons" +
                 "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m" +
-                "&forecast_days=2&timezone=UTC&timeformat=unixtime"
+                "&forecast_days=5&timezone=UTC&timeformat=unixtime"
 
             val request = Request.Builder()
                 .url(url)

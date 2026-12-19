@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
@@ -57,9 +59,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.domain.model.PoiIconRegistry
+import com.example.nagivator.domain.model.RouteAvoidanceOptions
+import com.example.nagivator.domain.model.RouteTimeMode
+import com.example.nagivator.domain.model.RouteTimePlan
 import com.example.nagivator.domain.model.RouteWeatherForecast
 import com.example.nagivator.domain.model.TrafficIncident
 import com.example.nagivator.domain.model.TrafficIncidentType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.nagivator.ui.components.ElevationProfileView
 import com.example.nagivator.ui.components.RouteWeatherStrip
 
@@ -247,6 +255,13 @@ fun RouteCard(
     currentStepIndex: Int = 0,
     touristModeEnabled: Boolean = false,
     isOfflineMode: Boolean = false,
+    routeAvoidance: RouteAvoidanceOptions = RouteAvoidanceOptions(),
+    routeTimePlan: RouteTimePlan = RouteTimePlan(),
+    onToggleAvoidMotorways: () -> Unit = {},
+    onToggleAvoidTolls: () -> Unit = {},
+    onToggleAvoidFerries: () -> Unit = {},
+    onOpenTimePlanner: () -> Unit = {},
+    onOpenTurnList: () -> Unit = {},
     onToggleTouristMode: (() -> Unit)? = null,
     onSelectAlternativeRoute: (RouteResult) -> Unit = {},
     onModeChange: (TravelMode) -> Unit,
@@ -356,6 +371,43 @@ fun RouteCard(
                     icon = { Icon(Icons.Default.DirectionsCar, contentDescription = null) }
                 ) {
                     Text("Auto")
+                }
+            }
+
+            if (!isNavigating && currentTravelMode == TravelMode.CAR) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = routeTimePlan.isPlanned,
+                        onClick = onOpenTimePlanner,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null
+                            )
+                        },
+                        label = { Text(routeTimePlan.shortChipLabel()) }
+                    )
+                    FilterChip(
+                        selected = routeAvoidance.avoidMotorways,
+                        onClick = onToggleAvoidMotorways,
+                        label = { Text("Ohne Autobahn") }
+                    )
+                    FilterChip(
+                        selected = routeAvoidance.avoidTolls,
+                        onClick = onToggleAvoidTolls,
+                        label = { Text("Ohne Maut") }
+                    )
+                    FilterChip(
+                        selected = routeAvoidance.avoidFerries,
+                        onClick = onToggleAvoidFerries,
+                        label = { Text("Ohne Fähre") }
+                    )
                 }
             }
 
@@ -511,26 +563,70 @@ fun RouteCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = route.formattedDuration,
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    val metaTags = buildList {
+                        add("Entfernung: ${route.formattedDistance}")
+                        if (route.formattedElevation.isNotBlank()) add(route.formattedElevation)
+                        if (route.hasToll) add("Mautpflichtig")
+                        if (route.hasFerry) add("Fähre")
+                    }.joinToString(" • ")
                     Text(
-                        text = "Entfernung: ${route.formattedDistance}" + if (route.formattedElevation.isNotBlank()) " • ${route.formattedElevation}" else "",
+                        text = metaTags,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!isNavigating && routeTimePlan.isPlanned) {
+                        val fmt = SimpleDateFormat("HH:mm", Locale.GERMANY)
+                        val planHint = when (routeTimePlan.mode) {
+                            RouteTimeMode.DEPART_AT -> {
+                                val arr = routeTimePlan.resolveArrivalMillis(route.totalDurationSeconds)
+                                "Ankunft ca. ${fmt.format(Date(arr))} Uhr"
+                            }
+                            RouteTimeMode.ARRIVE_BY -> {
+                                val dep = routeTimePlan.resolveDepartureMillis(route.totalDurationSeconds)
+                                "Spätestens losfahren: ${fmt.format(Date(dep))} Uhr"
+                            }
+                            RouteTimeMode.NOW -> ""
+                        }
+                        if (planHint.isNotBlank()) {
+                            Text(
+                                text = planHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
 
                 if (!isNavigating) {
-                    Button(
-                        onClick = onStartNavigation,
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(12.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Navigation, contentDescription = "Starten")
+                        if (route.steps.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = onOpenTurnList,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FormatListBulleted,
+                                    contentDescription = "Abbiegeliste"
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onStartNavigation,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(12.dp)
+                        ) {
+                            Icon(Icons.Default.Navigation, contentDescription = "Starten")
+                        }
                     }
                 } else {
                     OutlinedButton(
@@ -582,15 +678,5 @@ fun RouteCard(
                 }
             }
         }
-    }
-}
-
-private fun getManeuverIcon(modifier: String): ImageVector {
-    return when {
-        modifier.contains("left", ignoreCase = true) -> Icons.Default.TurnLeft
-        modifier.contains("right", ignoreCase = true) -> Icons.Default.TurnRight
-        modifier.contains("roundabout", ignoreCase = true) -> Icons.Default.RoundaboutRight
-        modifier.contains("merge", ignoreCase = true) -> Icons.AutoMirrored.Filled.MergeType
-        else -> Icons.Default.ArrowUpward
     }
 }

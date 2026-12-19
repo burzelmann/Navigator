@@ -31,8 +31,17 @@ object SettingsSummaryFormatter {
     }
 
     fun navigationSummary(settings: UserSettings): String {
-        val base = "Auto: ${settings.carSpeed.label} • Zu Fuß: ${settings.footSpeed.label}"
-        return if (settings.touristModeEnabled) "$base • Reiseführer an" else base
+        val parts = mutableListOf("Auto: ${settings.carSpeed.label}", "Zu Fuß: ${settings.footSpeed.label}")
+        if (settings.touristModeEnabled) parts.add("Reiseführer an")
+        if (settings.avoidanceOptions.hasAnyAvoidance) {
+            val avoided = buildList {
+                if (settings.avoidMotorways) add("Autobahn")
+                if (settings.avoidTolls) add("Maut")
+                if (settings.avoidFerries) add("Fähre")
+            }.joinToString(", ")
+            parts.add("Ohne $avoided")
+        }
+        return parts.joinToString(" • ")
     }
 
     fun offlineSummary(

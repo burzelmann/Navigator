@@ -134,6 +134,18 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         userSettingsRepository.setTomTomApiKey(apiKey)
     }
 
+    fun setAvoidMotorways(enabled: Boolean) {
+        userSettingsRepository.setAvoidMotorways(enabled)
+    }
+
+    fun setAvoidTolls(enabled: Boolean) {
+        userSettingsRepository.setAvoidTolls(enabled)
+    }
+
+    fun setAvoidFerries(enabled: Boolean) {
+        userSettingsRepository.setAvoidFerries(enabled)
+    }
+
     fun deleteUserClosure(id: Long) {
         viewModelScope.launch {
             userClosureRepository.deleteClosure(id)

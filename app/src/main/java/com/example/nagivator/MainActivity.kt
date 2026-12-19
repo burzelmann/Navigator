@@ -1,9 +1,14 @@
 package com.example.nagivator
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -41,10 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 class MainActivity : ComponentActivity() {
+    private val _pendingNavIntent = MutableStateFlow<Intent?>(null)
+    private val pendingNavIntent: StateFlow<Intent?> = _pendingNavIntent.asStateFlow()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OfflineRoutingRepository.init(applicationContext)
         com.example.nagivator.data.repository.SpeedProfileRepository.getInstance(applicationContext)
+        captureExternalIntent(intent)
 
         enableEdgeToEdge()
         setContent {
@@ -54,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val systemInDark = isSystemInDarkTheme()
             val ambientLightMonitor = remember { AmbientLightMonitor(context) }
             val isAmbientDark by ambientLightMonitor.isDarkAmbient.collectAsState()
+            val incomingIntent by pendingNavIntent.collectAsState()
 
             DisposableEffect(userSettings.themeMode) {
                 if (userSettings.themeMode == AppThemeMode.AMBIENT_LIGHT) {
@@ -74,19 +84,54 @@ class MainActivity : ComponentActivity() {
             }
 
             NagivatorTheme(darkTheme = isDarkTheme) {
-                NagivatorApp(isDarkTheme = isDarkTheme)
+                NagivatorApp(
+                    isDarkTheme = isDarkTheme,
+                    incomingIntent = incomingIntent,
+                    onIncomingIntentConsumed = { _pendingNavIntent.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureExternalIntent(intent)
+    }
+
+    private fun captureExternalIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        val hasPayload = (action == Intent.ACTION_VIEW && intent.dataString != null) ||
+            (action == "androidx.car.app.action.NAVIGATE" && intent.dataString != null) ||
+            (action == "android.intent.action.NAVIGATE" && intent.dataString != null) ||
+            (action == Intent.ACTION_SEND && intent.getStringExtra(Intent.EXTRA_TEXT) != null)
+        if (hasPayload) {
+            _pendingNavIntent.value = intent
         }
     }
 }
 
 @Composable
-fun NagivatorApp(isDarkTheme: Boolean) {
+fun NagivatorApp(
+    isDarkTheme: Boolean,
+    incomingIntent: Intent? = null,
+    onIncomingIntentConsumed: () -> Unit = {}
+) {
     var currentDestination by rememberSaveable { mutableStateOf(AppDestinations.MAP) }
     var showOfflineManagerFromProfile by rememberSaveable { mutableStateOf(false) }
     val mapViewModel: MapViewModel = viewModel()
     val mapUiState by mapViewModel.uiState.collectAsState()
     val allOfflineRegions by mapViewModel.allOfflineRegions.collectAsState()
+
+    LaunchedEffect(incomingIntent) {
+        if (incomingIntent != null) {
+            currentDestination = AppDestinations.MAP
+            showOfflineManagerFromProfile = false
+            mapViewModel.handleExternalNavigationIntent(incomingIntent)
+            onIncomingIntentConsumed()
+        }
+    }
 
     if (showOfflineManagerFromProfile) {
         OfflineManagerScreen(

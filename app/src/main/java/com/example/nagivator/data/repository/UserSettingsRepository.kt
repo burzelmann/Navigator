@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.example.nagivator.car.surface.MapPerspective
 import com.example.nagivator.domain.NavigationStateHolder
+import com.example.nagivator.domain.model.RouteAvoidanceOptions
 import com.example.nagivator.domain.model.SpeedPreference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,8 +77,18 @@ data class UserSettings(
     val advancedSettingsEnabled: Boolean = false,
     val touristModeEnabled: Boolean = false,
     val touristModeFrequency: TouristModeFrequency = TouristModeFrequency.NORMAL,
-    val tomtomApiKey: String = ""
+    val tomtomApiKey: String = "",
+    val avoidMotorways: Boolean = false,
+    val avoidTolls: Boolean = false,
+    val avoidFerries: Boolean = false
 ) {
+    val avoidanceOptions: RouteAvoidanceOptions
+        get() = RouteAvoidanceOptions(
+            avoidMotorways = avoidMotorways,
+            avoidTolls = avoidTolls,
+            avoidFerries = avoidFerries
+        )
+
     val isFuelSearchConfigured: Boolean
         get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
 
@@ -98,6 +109,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         isLearnSpeedProfileEnabled = _settings.value.learnSpeedProfileEnabled
         isTripDiagnosticLogEnabled = _settings.value.tripDiagnosticLogEnabled
         tomtomApiKeyCache = _settings.value.tomtomApiKey
+        defaultAvoidanceCache = _settings.value.avoidanceOptions
         applyMapLibreConnectivity(!_settings.value.offlineModeEnabled)
     }
 
@@ -109,6 +121,7 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         isLearnSpeedProfileEnabled = loaded.learnSpeedProfileEnabled
         isTripDiagnosticLogEnabled = loaded.tripDiagnosticLogEnabled
         tomtomApiKeyCache = loaded.tomtomApiKey
+        defaultAvoidanceCache = loaded.avoidanceOptions
         applyMapLibreConnectivity(!loaded.offlineModeEnabled)
     }
 
@@ -134,6 +147,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val touristModeEnabled = prefs.getBoolean("tourist_mode_enabled", false)
         val touristFreqName = prefs.getString("tourist_mode_frequency", TouristModeFrequency.NORMAL.name)
         val tomtomApiKey = prefs.getString("tomtom_api_key", "").orEmpty().trim()
+        val avoidMotorways = prefs.getBoolean("avoid_motorways", false)
+        val avoidTolls = prefs.getBoolean("avoid_tolls", false)
+        val avoidFerries = prefs.getBoolean("avoid_ferries", false)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -215,7 +231,10 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             advancedSettingsEnabled = advancedSettingsEnabled,
             touristModeEnabled = touristModeEnabled,
             touristModeFrequency = touristFrequency,
-            tomtomApiKey = tomtomApiKey
+            tomtomApiKey = tomtomApiKey,
+            avoidMotorways = avoidMotorways,
+            avoidTolls = avoidTolls,
+            avoidFerries = avoidFerries
         )
     }
 
@@ -340,6 +359,33 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         _settings.update { it.copy(offlineModeEnabled = enabled) }
     }
 
+    fun setAvoidMotorways(enabled: Boolean) {
+        prefs.edit().putBoolean("avoid_motorways", enabled).apply()
+        _settings.update {
+            val updated = it.copy(avoidMotorways = enabled)
+            defaultAvoidanceCache = updated.avoidanceOptions
+            updated
+        }
+    }
+
+    fun setAvoidTolls(enabled: Boolean) {
+        prefs.edit().putBoolean("avoid_tolls", enabled).apply()
+        _settings.update {
+            val updated = it.copy(avoidTolls = enabled)
+            defaultAvoidanceCache = updated.avoidanceOptions
+            updated
+        }
+    }
+
+    fun setAvoidFerries(enabled: Boolean) {
+        prefs.edit().putBoolean("avoid_ferries", enabled).apply()
+        _settings.update {
+            val updated = it.copy(avoidFerries = enabled)
+            defaultAvoidanceCache = updated.avoidanceOptions
+            updated
+        }
+    }
+
     fun saveParkedCar(
         latitude: Double,
         longitude: Double,
@@ -382,6 +428,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
 
         @Volatile
         var tomtomApiKeyCache: String = ""
+
+        @Volatile
+        var defaultAvoidanceCache: RouteAvoidanceOptions = RouteAvoidanceOptions()
 
         fun applyMapLibreConnectivity(connected: Boolean) {
             runCatching {

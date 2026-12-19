@@ -132,6 +132,8 @@ fun MapScreen(
     var saveRouteTitleInput by remember { mutableStateOf("") }
     var showOfflineManagerDialog by remember { mutableStateOf(false) }
     var showFuelStationsDialog by remember { mutableStateOf(false) }
+    var showTurnListSheet by remember { mutableStateOf(false) }
+    var showTimePlannerSheet by remember { mutableStateOf(false) }
     var regionNameInput by remember { mutableStateOf("") }
 
     // Dialog state for adding a new POI candidate
@@ -243,6 +245,7 @@ fun MapScreen(
                     showFuelStationsDialog = true
                 },
                 onReportClosureAhead = { viewModel.reportRoadBlockedAhead() },
+                onOpenTurnList = { showTurnListSheet = true },
                 onResetNorth = {
                     mapController?.resetNorth()
                 },
@@ -558,6 +561,9 @@ fun MapScreen(
                     isCalculatingRoute = uiState.isCalculatingRoute,
                     isMinimized = uiState.isRoutePlannerMinimized,
                     isSavedRoute = uiState.loadedSavedRoute != null,
+                    routeTimePlan = uiState.routeTimePlan,
+                    onOpenTimePlanner = { showTimePlannerSheet = true },
+                    onOpenTurnList = { showTurnListSheet = true },
                     onModeChange = { viewModel.setTravelMode(it) },
                     onRemoveWaypoint = { viewModel.removeWaypoint(it) },
                     onMoveWaypoint = { from, to -> viewModel.moveWaypoint(from, to) },
@@ -584,6 +590,13 @@ fun MapScreen(
                     currentStepIndex = uiState.currentRouteStepIndex,
                     touristModeEnabled = userSettings.touristModeEnabled,
                     isOfflineMode = userSettings.offlineModeEnabled,
+                    routeAvoidance = uiState.routeAvoidance,
+                    routeTimePlan = uiState.routeTimePlan,
+                    onToggleAvoidMotorways = { viewModel.toggleAvoidMotorways() },
+                    onToggleAvoidTolls = { viewModel.toggleAvoidTolls() },
+                    onToggleAvoidFerries = { viewModel.toggleAvoidFerries() },
+                    onOpenTimePlanner = { showTimePlannerSheet = true },
+                    onOpenTurnList = { showTurnListSheet = true },
                     onToggleTouristMode = {
                         viewModel.userSettingsRepository.setTouristModeEnabled(!userSettings.touristModeEnabled)
                     },
@@ -1069,6 +1082,27 @@ fun MapScreen(
                 },
                 shape = RoundedCornerShape(28.dp),
                 containerColor = MaterialTheme.colorScheme.surface
+            )
+        }
+
+        if (showTurnListSheet && uiState.activeRoute != null) {
+            TurnByTurnSheet(
+                steps = uiState.activeRoute!!.steps,
+                currentStepIndex = uiState.currentRouteStepIndex,
+                isNavigating = uiState.isNavigating,
+                onDismiss = { showTurnListSheet = false }
+            )
+        }
+
+        if (showTimePlannerSheet) {
+            com.example.nagivator.ui.components.RouteTimePlannerSheet(
+                currentPlan = uiState.routeTimePlan,
+                routeDurationSeconds = uiState.activeRoute?.totalDurationSeconds ?: 0.0,
+                onApplyPlan = { plan ->
+                    showTimePlannerSheet = false
+                    viewModel.setRouteTimePlan(plan)
+                },
+                onDismiss = { showTimePlannerSheet = false }
             )
         }
     }

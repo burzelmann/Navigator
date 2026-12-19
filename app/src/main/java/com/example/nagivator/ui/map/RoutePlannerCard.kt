@@ -22,13 +22,17 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.RouteResult
+import com.example.nagivator.domain.model.RouteTimePlan
 import com.example.nagivator.domain.model.RouteWeatherForecast
 import com.example.nagivator.domain.model.TravelMode
 import com.example.nagivator.ui.components.ElevationProfileView
@@ -59,6 +64,9 @@ fun RoutePlannerCard(
     isCalculatingRoute: Boolean,
     isMinimized: Boolean,
     isSavedRoute: Boolean = false,
+    routeTimePlan: RouteTimePlan = RouteTimePlan(),
+    onOpenTimePlanner: () -> Unit = {},
+    onOpenTurnList: () -> Unit = {},
     onModeChange: (TravelMode) -> Unit,
     onRemoveWaypoint: (Int) -> Unit,
     onMoveWaypoint: (Int, Int) -> Unit,
@@ -252,12 +260,24 @@ fun RoutePlannerCard(
                             )
                         }
 
+                        if (currentTravelMode == TravelMode.CAR) {
+                            FilterChip(
+                                selected = routeTimePlan.isPlanned,
+                                onClick = onOpenTimePlanner,
+                                leadingIcon = {
+                                    Icon(Icons.Default.Schedule, contentDescription = null)
+                                },
+                                label = { Text(routeTimePlan.shortChipLabel()) },
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = route.formattedDuration,
                                     style = MaterialTheme.typography.titleLarge,
@@ -270,12 +290,29 @@ fun RoutePlannerCard(
                                 )
                             }
 
-                            Button(
-                                onClick = onStartNavigation,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(12.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Navigation, contentDescription = "Starten")
+                                if (route.steps.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = onOpenTurnList,
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FormatListBulleted,
+                                            contentDescription = "Abbiegeliste"
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onStartNavigation,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(12.dp)
+                                ) {
+                                    Icon(Icons.Default.Navigation, contentDescription = "Starten")
+                                }
                             }
                         }
                     }

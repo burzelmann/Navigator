@@ -1,1 +1,1 @@
-Zuverlässigere Umfahrung lokaler Vollsperrungen (inkl. TomTom & mehrstufiger metrischer Bypass-Korridore), vollständige LineString-Vermeidung, Routenplaner-Sperrungsprüfung und neues Sperrungs-/Warnungs-Banner in der Routenvorschau.
+Neu in dieser Version: Autobahnen, Mautstraßen und Fähren lassen sich jetzt pro Fahrt oder dauerhaft vermeiden (auch in Android Auto). Außerdem kannst du Abfahrts- oder Ankunftszeiten planen, die komplette Abbiegeliste einsehen und geteilte Google-Maps-Links direkt in der App öffnen.

@@ -2,6 +2,7 @@ package com.example.nagivator.ui.map
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.location.Location
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -37,8 +38,12 @@ import com.example.nagivator.data.repository.TripHistoryRepository
 import com.example.nagivator.data.repository.UserRoadClosureRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.data.repository.toTrafficIncident
+import com.example.nagivator.domain.ExternalLinkParser
+import com.example.nagivator.domain.ParsedNavigationLink
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RouteAvoidanceOptions
 import com.example.nagivator.domain.model.RouteResult
+import com.example.nagivator.domain.model.RouteTimePlan
 import com.example.nagivator.domain.model.TrafficIncidentType
 import com.example.nagivator.domain.model.TravelMode
 import com.example.nagivator.domain.NavigationStateHolder
@@ -85,6 +90,8 @@ data class MapUiState(
     val hasSearched: Boolean = false,
     val isCalculatingRoute: Boolean = false,
     val routeError: String? = null,
+    val routeAvoidance: RouteAvoidanceOptions = RouteAvoidanceOptions(),
+    val routeTimePlan: RouteTimePlan = RouteTimePlan(),
     val isNavigating: Boolean = false,
     val newPoiCandidate: LocationPoint? = null,
     val centerOnLocationTrigger: Long = 0L,
@@ -149,7 +156,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
 
     private val _uiState = MutableStateFlow(
-        MapUiState(currentLocation = locationRepository.getLastSavedLocation())
+        MapUiState(
+            currentLocation = locationRepository.getLastSavedLocation(),
+            routeAvoidance = userSettingsRepository.settings.value.avoidanceOptions
+        )
     )
     val uiState: StateFlow<MapUiState> = _uiState.asStateFlow()
 
@@ -187,16 +197,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var lastFootSpeed = userSettingsRepository.settings.value.footSpeed
             var lastCarSpeed = userSettingsRepository.settings.value.carSpeed
+            var lastAvoidance = userSettingsRepository.settings.value.avoidanceOptions
             userSettingsRepository.settings.collect { settings ->
                 if (_uiState.value.isMuted != settings.voiceMuted) {
                     _uiState.update { it.copy(isMuted = settings.voiceMuted) }
                 }
-                if (settings.footSpeed != lastFootSpeed || settings.carSpeed != lastCarSpeed) {
+                val speedChanged = settings.footSpeed != lastFootSpeed || settings.carSpeed != lastCarSpeed
+                val avoidanceChanged = settings.avoidanceOptions != lastAvoidance
+                if (speedChanged || avoidanceChanged) {
                     lastFootSpeed = settings.footSpeed
                     lastCarSpeed = settings.carSpeed
+                    if (avoidanceChanged) {
+                        lastAvoidance = settings.avoidanceOptions
+                        _uiState.update { it.copy(routeAvoidance = settings.avoidanceOptions) }
+                    }
                     if (_uiState.value.isRoutePlanningMode && _uiState.value.plannedWaypoints.size >= 2) {
                         calculatePlannedRoute()
-                    } else if (_uiState.value.selectedPoi != null) {
+                    } else if (_uiState.value.selectedPoi != null && _uiState.value.activeRoute != null) {
                         _uiState.value.selectedPoi?.let { calculateRouteTo(it) }
                     }
                 }
@@ -531,7 +548,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val mode = _uiState.value.travelMode
             val footPref = userSettingsRepository.settings.value.footSpeed
             val carPref = userSettingsRepository.settings.value.carSpeed
-            val result = routingRepository.getRoute(waypoints, mode, footPref, carPref)
+            val avoidance = _uiState.value.routeAvoidance
+            val timePlan = _uiState.value.routeTimePlan
+            val result = routingRepository.getRoute(
+                waypoints = waypoints,
+                mode = mode,
+                footSpeedPref = footPref,
+                carSpeedPref = carPref,
+                avoidance = avoidance,
+                timePlan = timePlan
+            )
             result.onSuccess { route ->
                 val checkedRoute = if (mode == TravelMode.CAR) {
                     resolvePreRouteClosures(listOf(route), waypoints, carPref).firstOrNull() ?: route
@@ -610,12 +636,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val learnedPref = if (mode == TravelMode.CAR && userSettingsRepository.settings.value.learnPreferredRoutes) {
                 learnedRouteRepository.findActivePreference(start, destination, TravelMode.CAR)
             } else null
+            val avoidance = _uiState.value.routeAvoidance
+            val timePlan = _uiState.value.routeTimePlan
             val result = routingRepository.getRouteAlternatives(
                 waypoints = listOf(start, destination),
                 mode = mode,
                 footSpeedPref = footPref,
                 carSpeedPref = carPref,
-                learnedPreference = learnedPref
+                learnedPreference = learnedPref,
+                avoidance = avoidance,
+                timePlan = timePlan
             )
             result.onSuccess { routes ->
                 val rawPrimary = routes.firstOrNull()
@@ -658,6 +688,129 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         refreshRouteWeatherForRoute(route)
     }
 
+    fun setRouteAvoidance(options: RouteAvoidanceOptions) {
+        _uiState.update { it.copy(routeAvoidance = options) }
+        recalculateCurrentPreviewRoute()
+    }
+
+    fun toggleAvoidMotorways() {
+        val current = _uiState.value.routeAvoidance
+        setRouteAvoidance(current.copy(avoidMotorways = !current.avoidMotorways))
+    }
+
+    fun toggleAvoidTolls() {
+        val current = _uiState.value.routeAvoidance
+        setRouteAvoidance(current.copy(avoidTolls = !current.avoidTolls))
+    }
+
+    fun toggleAvoidFerries() {
+        val current = _uiState.value.routeAvoidance
+        setRouteAvoidance(current.copy(avoidFerries = !current.avoidFerries))
+    }
+
+    fun setRouteTimePlan(plan: RouteTimePlan) {
+        _uiState.update { it.copy(routeTimePlan = plan) }
+        recalculateCurrentPreviewRoute()
+    }
+
+    private fun recalculateCurrentPreviewRoute() {
+        val state = _uiState.value
+        if (state.isNavigating) return
+        if (state.isRoutePlanningMode && state.plannedWaypoints.size >= 2) {
+            calculatePlannedRoute()
+        } else if (state.activeRoute != null && state.activeRoute.waypoints.size >= 2) {
+            calculateRoute(
+                start = state.activeRoute.waypoints.first(),
+                destination = state.activeRoute.waypoints.last(),
+                mode = state.travelMode
+            )
+        } else if (state.selectedPoi != null) {
+            calculateRouteTo(state.selectedPoi, state.travelMode)
+        }
+    }
+
+    fun handleExternalNavigationIntent(intent: Intent) {
+        val raw = when (intent.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            else -> intent.dataString
+        }?.trim().orEmpty()
+        if (raw.isEmpty()) return
+
+        viewModelScope.launch {
+            val parsed = ExternalLinkParser.resolveAndParse(raw) ?: run {
+                _uiState.update {
+                    it.copy(
+                        routeError = if (UserSettingsRepository.isOfflineModeEnabled) {
+                            "Kurzlink kann im Offline-Modus nicht aufgelöst werden"
+                        } else {
+                            "Link konnte nicht als Ziel erkannt werden"
+                        }
+                    )
+                }
+                return@launch
+            }
+            when (parsed) {
+                is ParsedNavigationLink.Coordinates -> {
+                    val label = parsed.label?.takeIf { it.isNotBlank() } ?: "Geteilter Standort"
+                    val dest = LocationPoint(
+                        latitude = parsed.latitude,
+                        longitude = parsed.longitude,
+                        name = label
+                    )
+                    val poi = PoiEntity(
+                        title = label,
+                        description = "Über Link geöffnet",
+                        latitude = dest.latitude,
+                        longitude = dest.longitude
+                    )
+                    _uiState.update {
+                        it.copy(
+                            selectedPoi = poi,
+                            isRoutePlanningMode = false,
+                            travelMode = TravelMode.CAR,
+                            routeError = null
+                        )
+                    }
+                    navigateToPoint(dest, TravelMode.CAR)
+                }
+                is ParsedNavigationLink.SearchQuery -> {
+                    if (UserSettingsRepository.isOfflineModeEnabled) {
+                        search(parsed.query, immediate = true)
+                        return@launch
+                    }
+                    val loc = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value
+                    val firstHit = routingRepository.searchPlaces(
+                        query = parsed.query,
+                        biasLat = loc?.latitude,
+                        biasLon = loc?.longitude,
+                        limit = 5
+                    ).getOrNull()?.firstOrNull()
+                    if (firstHit != null) {
+                        val poi = PoiEntity(
+                            title = firstHit.name.ifBlank { parsed.query },
+                            description = firstHit.address,
+                            latitude = firstHit.latitude,
+                            longitude = firstHit.longitude
+                        )
+                        _uiState.update {
+                            it.copy(
+                                selectedPoi = poi,
+                                isRoutePlanningMode = false,
+                                travelMode = TravelMode.CAR,
+                                routeError = null
+                            )
+                        }
+                        navigateToPoint(firstHit, TravelMode.CAR)
+                    } else {
+                        _uiState.update {
+                            it.copy(routeError = "Kein Ziel für \"${parsed.query}\" gefunden")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun refreshRouteWeatherForRoute(route: RouteResult?) {
         routeWeatherJob?.cancel()
         if (route == null ||
@@ -668,9 +821,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val departureMs = _uiState.value.routeTimePlan.resolveDepartureMillis(route.totalDurationSeconds)
         routeWeatherJob = viewModelScope.launch {
             _uiState.update { it.copy(routeWeather = null, isLoadingRouteWeather = true) }
-            val forecast = routeWeatherRepository.fetchRouteWeather(route).getOrNull()
+            val forecast = routeWeatherRepository.fetchRouteWeather(route, departureMs).getOrNull()
             _uiState.update { it.copy(routeWeather = forecast, isLoadingRouteWeather = false) }
         }
     }
@@ -1412,7 +1566,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 isLoadingRouteWeather = false,
                 selectedPoi = null,
                 plannedWaypoints = emptyList(),
-                isRoutePlanningMode = false
+                isRoutePlanningMode = false,
+                routeTimePlan = RouteTimePlan()
             ) 
         }
     }

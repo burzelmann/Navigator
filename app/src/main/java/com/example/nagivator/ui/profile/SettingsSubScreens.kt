@@ -320,12 +320,42 @@ fun NavigationSettingsScreen(
     onSetFootSpeed: (SpeedPreference) -> Unit,
     onSetTouristModeEnabled: (Boolean) -> Unit,
     onSetTouristModeFrequency: (TouristModeFrequency) -> Unit,
+    onSetAvoidMotorways: (Boolean) -> Unit,
+    onSetAvoidTolls: (Boolean) -> Unit,
+    onSetAvoidFerries: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
     SettingsSubScreenScaffold(
         title = SettingsCategory.NAVIGATION.title,
         onBack = onBack
     ) {
+        SettingsSectionCard(
+            title = "Routen-Vermeidungen (Standard)",
+            icon = Icons.Default.Route,
+            subtitle = "Gilt standardmäßig für neue Autofahrten (kann in der Routenvorschau pro Fahrt geändert werden)."
+        ) {
+            SettingsSwitchRow(
+                title = "Autobahnen vermeiden",
+                subtitle = "Bevorzugt Bundes- und Landstraßen",
+                checked = settings.avoidMotorways,
+                onCheckedChange = onSetAvoidMotorways
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsSwitchRow(
+                title = "Mautstraßen vermeiden",
+                subtitle = "Umgeht gebührenpflichtige Strecken",
+                checked = settings.avoidTolls,
+                onCheckedChange = onSetAvoidTolls
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsSwitchRow(
+                title = "Fähren vermeiden",
+                subtitle = "Führt Routen über Brücken statt Fähren",
+                checked = settings.avoidFerries,
+                onCheckedChange = onSetAvoidFerries
+            )
+        }
+
         SettingsSectionCard(
             title = "Fahrgeschwindigkeit (Auto)",
             icon = Icons.Default.DirectionsCar,

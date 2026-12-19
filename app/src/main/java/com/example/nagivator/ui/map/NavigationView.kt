@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Place
@@ -87,6 +88,7 @@ fun NavigationView(
     onToggleOverviewMode: () -> Unit,
     onOpenFuelStations: () -> Unit = {},
     onReportClosureAhead: () -> Unit = {},
+    onOpenTurnList: () -> Unit = {},
     onResetNorth: () -> Unit,
     onStopNavigation: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,6 +125,7 @@ fun NavigationView(
                 .align(Alignment.TopCenter)
         ) {
             Card(
+                onClick = onOpenTurnList,
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(
                     containerColor = if (isLastStep) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
@@ -168,6 +171,15 @@ fun NavigationView(
                                 color = if (isLastStep) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+
+                        Icon(
+                            imageVector = Icons.Default.FormatListBulleted,
+                            contentDescription = "Abbiegeliste öffnen",
+                            tint = (if (isLastStep) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer).copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(20.dp)
+                        )
                     }
 
                     if (!isLastStep && currentStep.lanes.isNotEmpty()) {
@@ -530,7 +542,7 @@ fun NavigationView(
     }
 }
 
-private fun getManeuverIcon(modifier: String): ImageVector {
+internal fun getManeuverIcon(modifier: String): ImageVector {
     return when {
         modifier.contains("left", ignoreCase = true) -> Icons.Default.TurnLeft
         modifier.contains("right", ignoreCase = true) -> Icons.Default.TurnRight

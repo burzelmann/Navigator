@@ -292,6 +292,20 @@ class CarQuickSettingsScreen(
             )
             add(
                 Row.Builder()
+                    .setTitle("Routen-Vermeidungen")
+                    .addText(
+                        settings.avoidanceOptions.activeLabels()
+                            .joinToString(", ")
+                            .ifBlank { "Keine (Standard)" }
+                    )
+                    .setBrowsable(true)
+                    .setOnClickListener {
+                        screenManager.push(CarAvoidanceScreen(carContext))
+                    }
+                    .build()
+            )
+            add(
+                Row.Builder()
                     .setTitle("Fahrtempo (Auto)")
                     .addText("${carSpeed.label} • ${speedSubtitle(carSpeed)}")
                     .setBrowsable(true)
@@ -401,5 +415,77 @@ class CarQuickSettingsScreen(
         }
 
         return templateBuilder.build()
+    }
+}
+
+private class CarAvoidanceScreen(
+    carContext: CarContext
+) : Screen(carContext), DefaultLifecycleObserver {
+
+    private val userSettingsRepository = UserSettingsRepository.getInstance(carContext)
+    private var settingsJob: Job? = null
+
+    init {
+        lifecycle.addObserver(this)
+    }
+
+    override fun onCreate(owner: LifecycleOwner) {
+        settingsJob = lifecycleScope.launch {
+            userSettingsRepository.settings.collectLatest {
+                invalidate()
+            }
+        }
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        settingsJob?.cancel()
+    }
+
+    override fun onGetTemplate(): Template {
+        val settings = userSettingsRepository.settings.value
+        val list = ItemList.Builder()
+            .addItem(
+                Row.Builder()
+                    .setTitle("Autobahnen vermeiden")
+                    .addText("Bevorzugt Bundes- und Landstraßen")
+                    .setToggle(
+                        Toggle.Builder { isChecked ->
+                            userSettingsRepository.setAvoidMotorways(isChecked)
+                            invalidate()
+                        }.setChecked(settings.avoidMotorways).build()
+                    )
+                    .build()
+            )
+            .addItem(
+                Row.Builder()
+                    .setTitle("Mautstraßen vermeiden")
+                    .addText("Umgeht gebührenpflichtige Abschnitte")
+                    .setToggle(
+                        Toggle.Builder { isChecked ->
+                            userSettingsRepository.setAvoidTolls(isChecked)
+                            invalidate()
+                        }.setChecked(settings.avoidTolls).build()
+                    )
+                    .build()
+            )
+            .addItem(
+                Row.Builder()
+                    .setTitle("Fähren vermeiden")
+                    .addText("Nutzt Brücken statt Fährverbindungen")
+                    .setToggle(
+                        Toggle.Builder { isChecked ->
+                            userSettingsRepository.setAvoidFerries(isChecked)
+                            invalidate()
+                        }.setChecked(settings.avoidFerries).build()
+                    )
+                    .build()
+            )
+            .build()
+
+        return ListTemplate.Builder()
+            .setTitle("Routen-Vermeidungen")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list)
+            .build()
     }
 }
