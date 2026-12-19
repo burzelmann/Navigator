@@ -304,6 +304,9 @@ class TrafficRepository {
         private val tomtomCache = ConcurrentHashMap<String, TomTomCacheEntry>()
         private val parserJson = Json { ignoreUnknownKeys = true }
         private val AUTOBAHN_REGEX = Regex("""\bA\s?(\d{1,3})\b""")
+        private val TOMTOM_FULL_CLOSURE_CODES = setOf(
+            401, 402, 469, 470, 471, 472, 473, 474, 475, 476, 477, 478, 479
+        )
         private const val VERKEHR_NRW_WFS_BASE =
             "https://www.verkehr.nrw/geoserver/vipnrw/wfs?service=WFS&version=1.1.0&request=GetFeature&outputFormat=application/json&srsName=EPSG:4326&maxFeatures=100"
         private val VERKEHR_NRW_LAYERS = listOf(
@@ -567,6 +570,46 @@ class TrafficRepository {
         }
 
         /**
+         * Extracts up to [maxPoints] evenly spaced WGS84 points along a GeoJSON `Point`,
+         * `LineString`, or `MultiLineString` (preserving start and end) so closure filtering
+         * and detour avoidance cover the full closed road segment, not only its midpoint.
+         */
+        fun extractLineSamplePoints(geom: JsonObject, maxPoints: Int = 5): List<LocationPoint> {
+            val type = geom["type"]?.jsonPrimitive?.content.orEmpty()
+            val coords = geom["coordinates"]?.jsonArray ?: return emptyList()
+            val rawPoints = when (type) {
+                "Point" -> listOfNotNull(parseLonLatPair(coords))
+                "LineString" -> coords.mapNotNull { el -> (el as? JsonArray)?.let(::parseLonLatPair) }
+                "MultiLineString" -> coords.flatMap { lineEl ->
+                    (lineEl as? JsonArray)?.mapNotNull { ptEl ->
+                        (ptEl as? JsonArray)?.let(::parseLonLatPair)
+                    }.orEmpty()
+                }
+                else -> emptyList()
+            }.map { (lat, lon) -> LocationPoint(lat, lon) }
+
+            if (rawPoints.isNotEmpty()) {
+                return samplePointsEvenly(rawPoints, maxPoints)
+            }
+            return extractRepresentativePoint(geom)
+                ?.let { (lat, lon) -> listOf(LocationPoint(lat, lon)) }
+                .orEmpty()
+        }
+
+        private fun samplePointsEvenly(points: List<LocationPoint>, maxPoints: Int): List<LocationPoint> {
+            if (maxPoints <= 0 || points.isEmpty()) return emptyList()
+            if (points.size <= maxPoints) return points
+            if (maxPoints == 1) return listOf(points[points.size / 2])
+            val sampled = LinkedHashSet<LocationPoint>(maxPoints)
+            val lastIdx = points.lastIndex
+            for (i in 0 until maxPoints) {
+                val idx = ((i.toDouble() / (maxPoints - 1)) * lastIdx).toInt().coerceIn(0, lastIdx)
+                sampled.add(points[idx])
+            }
+            return sampled.toList()
+        }
+
+        /**
          * Parses a TomTom Traffic Incidents API v5 response into [TrafficIncident] items.
          */
         fun parseTomTomIncidentsJson(
@@ -595,13 +638,30 @@ class TrafficRepository {
                 val eventDescriptions = props["events"]?.jsonArray?.mapNotNull { ev ->
                     (ev as? JsonObject)?.get("description")?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
                 }.orEmpty()
+                val eventCodes = props["events"]?.jsonArray?.mapNotNull { ev ->
+                    (ev as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
+                }.orEmpty()
                 val primaryDesc = eventDescriptions.firstOrNull().orEmpty()
                 val descLower = eventDescriptions.joinToString(" ").lowercase(Locale.GERMANY)
+                val mentionsPartialOnly = descLower.contains("halbseitig") ||
+                    descLower.contains("fahrstreifen") ||
+                    descLower.contains("spur ") ||
+                    descLower.contains("spuren") ||
+                    descLower.contains("eingeengt") ||
+                    descLower.contains("teilsperrung") ||
+                    descLower.contains("teilweise") ||
+                    descLower.contains("lane closed")
 
                 val mentionsClosure = iconCategory == 8 ||
-                    descLower.contains("gesperrt") ||
+                    eventCodes.any { it in TOMTOM_FULL_CLOSURE_CODES } ||
                     descLower.contains("vollsperrung") ||
-                    descLower.contains("road closed")
+                    descLower.contains("road closed") ||
+                    (!mentionsPartialOnly && (
+                        descLower.contains("gesperrt") ||
+                            descLower.contains("sperrung") ||
+                            descLower.contains("straße geschlossen") ||
+                            descLower.contains("strecke geschlossen")
+                        ))
 
                 val (type, isBlocked, title) = when {
                     mentionsClosure -> Triple(
@@ -652,7 +712,8 @@ class TrafficRepository {
                         longitude = lon,
                         isBlocked = isBlocked,
                         delaySeconds = delaySec?.takeIf { it > 0 },
-                        source = "TomTom"
+                        source = "TomTom",
+                        avoidancePoints = extractLineSamplePoints(geom)
                     )
                 )
             }
@@ -728,7 +789,8 @@ class TrafficRepository {
                         longitude = lon,
                         isBlocked = isBlocked,
                         delaySeconds = lossSec?.takeIf { it > 0 },
-                        source = "Verkehr.NRW"
+                        source = "Verkehr.NRW",
+                        avoidancePoints = extractLineSamplePoints(geom)
                     )
                 )
             }
@@ -818,8 +880,11 @@ class TrafficRepository {
                     incident.type == TrafficIncidentType.CLOSURE || incident.isBlocked -> 40f
                     else -> 80f
                 }
-                val point = LocationPoint(incident.latitude, incident.longitude)
-                val (dist, segIdx) = CarNavigationHelper.distanceToPolyline(point, route.geometryPoints)
+                val closestMatch = incident.effectiveAvoidancePoints()
+                    .map { pt -> CarNavigationHelper.distanceToPolyline(pt, route.geometryPoints) }
+                    .minByOrNull { it.first }
+                    ?: return@mapNotNull null
+                val (dist, segIdx) = closestMatch
                 if (dist <= limit) segIdx to incident else null
             }
                 .sortedBy { it.first }

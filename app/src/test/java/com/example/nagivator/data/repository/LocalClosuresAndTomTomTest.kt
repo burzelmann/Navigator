@@ -236,4 +236,119 @@ class LocalClosuresAndTomTomTest {
         assertFalse(TrafficRepository.isPlausibleClosureDetour(18_000.0, 6_900.0, isUserReportedClosure = true))
         assertFalse(TrafficRepository.isPlausibleClosureDetour(11_500.0, 6_900.0, isUserReportedClosure = false))
     }
+
+    @Test
+    fun `parseTomTomIncidentsJson distinguishes full closures from partial lane restrictions and extracts avoidancePoints`() {
+        val sampleJson = """
+            {
+              "incidents": [
+                {
+                  "type": "Feature",
+                  "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[6.261, 51.750], [6.265, 51.753], [6.270, 51.757]]
+                  },
+                  "properties": {
+                    "id": "tt-code-470",
+                    "iconCategory": 9,
+                    "events": [{"description": "Straßensperrung", "code": 470}],
+                    "from": "Berk'sche Straße",
+                    "roadNumbers": ["L18"]
+                  }
+                },
+                {
+                  "type": "Feature",
+                  "geometry": { "type": "Point", "coordinates": [6.280, 51.740] },
+                  "properties": {
+                    "id": "tt-partial-1",
+                    "iconCategory": 9,
+                    "events": [{"description": "Halbseitige Sperrung, Rechter Fahrstreifen gesperrt", "code": 701}],
+                    "roadNumbers": ["B57"]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = TrafficRepository.parseTomTomIncidentsJson(sampleJson)
+        assertEquals(2, parsed.size)
+
+        val closure = parsed[0]
+        assertEquals(TrafficIncidentType.CLOSURE, closure.type)
+        assertTrue(closure.isBlocked)
+        assertEquals(3, closure.avoidancePoints.size)
+        assertEquals(51.750, closure.avoidancePoints.first().latitude, 1e-4)
+        assertEquals(51.757, closure.avoidancePoints.last().latitude, 1e-4)
+
+        val partial = parsed[1]
+        assertEquals(TrafficIncidentType.ROADWORK, partial.type)
+        assertFalse(partial.isBlocked)
+    }
+
+    @Test
+    fun `filterIncidentsOnRoute catches LineString incident via endpoint even when midpoint is off route`() {
+        val route = RouteResult(
+            waypoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
+            geometryPoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
+            totalDistanceMeters = 1_100.0,
+            totalDurationSeconds = 60.0,
+            mode = TravelMode.CAR
+        )
+        // Midpoint is ~140 m east of route (> 55 m TomTom limit), but start vertex lies directly on route (0 m)
+        val lineIncident = TrafficIncident(
+            id = "tt_line",
+            roadId = "L18",
+            type = TrafficIncidentType.CLOSURE,
+            title = "Sperrung",
+            latitude = 51.7550,
+            longitude = 6.2620,
+            isBlocked = true,
+            source = "TomTom",
+            avoidancePoints = listOf(
+                LocationPoint(51.7520, 6.2600),
+                LocationPoint(51.7550, 6.2620),
+                LocationPoint(51.7580, 6.2625)
+            )
+        )
+
+        val filtered = TrafficRepository.filterIncidentsOnRoute(listOf(lineIncident), route)
+        assertEquals(1, filtered.size)
+        assertEquals("tt_line", filtered.first().id)
+    }
+
+    @Test
+    fun `computeMetricBypassPoint and Corridor apply true cos-lat meters at 51_75N`() {
+        // Pure north-south axis from Kalkar -> Wissel around Berk'sche Straße
+        val start = LocationPoint(51.7732, 6.2924)
+        val dest = LocationPoint(51.7389, 6.2924)
+        val blocked = LocationPoint(51.7535, 6.2655)
+
+        val eastPoint = RoutingRepository.computeMetricBypassPoint(
+            start = start,
+            dest = dest,
+            blocked = blocked,
+            sideSign = -1.0,
+            offsetMeters = 3_200.0
+        )
+        val distEast = CarNavigationHelper.haversineMeters(
+            blocked.latitude, blocked.longitude,
+            eastPoint.latitude, eastPoint.longitude
+        )
+        assertEquals(3_200.0, distEast, 150.0)
+        assertTrue(eastPoint.longitude > 6.305)
+
+        val (v1, v2) = RoutingRepository.computeMetricBypassCorridor(
+            start = start,
+            dest = dest,
+            blocked = blocked,
+            sideSign = -1.0,
+            offsetMeters = 2_200.0,
+            spanMeters = 800.0
+        )
+        val expectedHypot = kotlin.math.hypot(2_200.0, 800.0)
+        val d1 = CarNavigationHelper.haversineMeters(blocked.latitude, blocked.longitude, v1.latitude, v1.longitude)
+        val d2 = CarNavigationHelper.haversineMeters(blocked.latitude, blocked.longitude, v2.latitude, v2.longitude)
+        assertEquals(expectedHypot, d1, 150.0)
+        assertEquals(expectedHypot, d2, 150.0)
+    }
 }

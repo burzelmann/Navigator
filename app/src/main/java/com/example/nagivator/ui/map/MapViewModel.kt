@@ -533,14 +533,20 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val carPref = userSettingsRepository.settings.value.carSpeed
             val result = routingRepository.getRoute(waypoints, mode, footPref, carPref)
             result.onSuccess { route ->
+                val checkedRoute = if (mode == TravelMode.CAR) {
+                    resolvePreRouteClosures(listOf(route), waypoints, carPref).firstOrNull() ?: route
+                } else {
+                    NavigationStateHolder.updateTrafficIncidents(emptyList())
+                    route
+                }
                 val loadedRoute = _uiState.value.loadedSavedRoute
                 var updatedLoadedRoute: SavedRouteEntity? = loadedRoute
                 if (loadedRoute != null) {
-                    val waypointsJson = Json.encodeToString(route.waypoints)
+                    val waypointsJson = Json.encodeToString(checkedRoute.waypoints)
                     val updated = loadedRoute.copy(
-                        travelMode = route.mode.name,
-                        distanceMeters = route.totalDistanceMeters,
-                        durationSeconds = route.totalDurationSeconds,
+                        travelMode = checkedRoute.mode.name,
+                        distanceMeters = checkedRoute.totalDistanceMeters,
+                        durationSeconds = checkedRoute.totalDurationSeconds,
                         waypointsJson = waypointsJson
                     )
                     poiRepository.saveRoute(updated)
@@ -549,12 +555,12 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
                 _uiState.update {
                     it.copy(
-                        activeRoute = route,
+                        activeRoute = checkedRoute,
                         loadedSavedRoute = updatedLoadedRoute,
                         isCalculatingRoute = false
                     )
                 }
-                refreshRouteWeatherForRoute(route)
+                refreshRouteWeatherForRoute(checkedRoute)
             }.onFailure { error ->
                 _uiState.update {
                     it.copy(
@@ -620,6 +626,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         carSpeedPref = carPref
                     )
                 } else {
+                    NavigationStateHolder.updateTrafficIncidents(emptyList())
                     routes
                 }
                 val primary = checkedRoutes.firstOrNull()
@@ -948,13 +955,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { trafficRepository.fetchIncidentsOnRoute(primary, userClosures) }.getOrNull()
         } ?: emptyList()
 
-        if (incidents.isNotEmpty()) {
-            NavigationStateHolder.updateTrafficIncidents(incidents)
-        }
+        NavigationStateHolder.updateTrafficIncidents(incidents)
 
         val blockingIncidents = incidents
             .filter { it.type == TrafficIncidentType.CLOSURE || it.isBlocked }
-        val blockingPoints = blockingIncidents.map { LocationPoint(it.latitude, it.longitude) }
+        val blockingPoints = blockingIncidents
+            .flatMap { it.effectiveAvoidancePoints() }
+            .distinctBy { "${it.latitude},${it.longitude}" }
         if (blockingPoints.isEmpty()) return routes
 
         val cleanAlternative = RoutingRepository.selectRouteAvoidingAllPoints(
@@ -966,19 +973,22 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             return listOf(cleanAlternative) + routes.filter { it !== cleanAlternative }
         }
 
-        val hasUserClosure = blockingIncidents.any { it.source == "Eigene Sperrung" }
-        val detour = withTimeoutOrNull(6_000L) {
+        val allowLocalBypass = blockingIncidents.any {
+            it.source == "Eigene Sperrung" || it.source == "TomTom"
+        }
+        val detour = withTimeoutOrNull(8_000L) {
             routingRepository.getAlternativeRouteAvoidingAll(
                 waypoints = waypoints,
                 blockedPoints = blockingPoints,
                 mode = TravelMode.CAR,
-                carSpeedPref = carSpeedPref
+                carSpeedPref = carSpeedPref,
+                skipDirectAlternatives = true
             ).getOrNull()
         }
         if (detour != null && TrafficRepository.isPlausibleClosureDetour(
                 detour.totalDistanceMeters,
                 primary.totalDistanceMeters,
-                isUserReportedClosure = hasUserClosure
+                isUserReportedClosure = allowLocalBypass
             )
         ) {
             return listOf(detour) + routes
@@ -1309,7 +1319,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val carPref = userSettingsRepository.settings.value.carSpeed
         val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
             .map { LocationPoint(it.latitude, it.longitude) }
-        val allBlockedPoints = (listOf(LocationPoint(closure.latitude, closure.longitude)) + activeUserClosurePoints)
+        val allBlockedPoints = (closure.effectiveAvoidancePoints() + activeUserClosurePoints)
             .distinctBy { "${it.latitude},${it.longitude}" }
         val detour = routingRepository.getAlternativeRouteAvoidingAll(
             waypoints = remainingWaypoints,
@@ -1322,7 +1332,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             com.example.nagivator.data.repository.TrafficRepository.isPlausibleClosureDetour(
                 detour.totalDistanceMeters,
                 currentRoute.totalDistanceMeters,
-                isUserReportedClosure = closure.source == "Eigene Sperrung"
+                isUserReportedClosure = closure.source == "Eigene Sperrung" || closure.source == "TomTom"
             )
         ) {
             NavigationStateHolder.updateRoute(detour)

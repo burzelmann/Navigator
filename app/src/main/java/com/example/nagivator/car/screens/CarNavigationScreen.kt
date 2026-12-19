@@ -252,7 +252,7 @@ class CarNavigationScreen(
             val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
             val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
                 .map { LocationPoint(it.latitude, it.longitude) }
-            val allBlockedPoints = (listOf(LocationPoint(closure.latitude, closure.longitude)) + activeUserClosurePoints)
+            val allBlockedPoints = (closure.effectiveAvoidancePoints() + activeUserClosurePoints)
                 .distinctBy { "${it.latitude},${it.longitude}" }
             val result = routingRepository.getAlternativeRouteAvoidingAll(
                 waypoints = remainingWaypoints,
@@ -264,7 +264,7 @@ class CarNavigationScreen(
                 if (!TrafficRepository.isPlausibleClosureDetour(
                         newRoute.totalDistanceMeters,
                         currentRoute.totalDistanceMeters,
-                        isUserReportedClosure = closure.source == "Eigene Sperrung"
+                        isUserReportedClosure = closure.source == "Eigene Sperrung" || closure.source == "TomTom"
                     )
                 ) {
                     tripLogger.logEvent("CLOSURE_DETOUR_REJECTED", "road=${closure.roadId} origKm=${"%.1f".format(currentRoute.totalDistanceMeters / 1000.0)} detourKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)}")

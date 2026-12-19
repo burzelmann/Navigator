@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.nagivator.data.local.entity.PoiEntity
+import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.ui.components.IconPicker
 
@@ -112,6 +113,7 @@ fun MapScreen(
     val pois by viewModel.pois.collectAsState()
     val allOfflineRegions by viewModel.allOfflineRegions.collectAsState()
     val azimuthDegrees by viewModel.azimuthDegrees.collectAsState()
+    val trafficIncidents by NavigationStateHolder.activeTrafficIncidents.collectAsState()
     var mapController by remember { mutableStateOf<MapLibreController?>(null) }
     var mapBearing by remember { mutableStateOf(0f) }
     var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
@@ -573,6 +575,7 @@ fun MapScreen(
                 RouteCard(
                     route = uiState.activeRoute!!,
                     alternativeRoutes = uiState.alternativeRoutes,
+                    trafficIncidents = trafficIncidents,
                     routeWeather = uiState.routeWeather,
                     isLoadingRouteWeather = uiState.isLoadingRouteWeather,
                     selectedPoi = uiState.selectedPoi,

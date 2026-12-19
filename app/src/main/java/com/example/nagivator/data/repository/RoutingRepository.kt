@@ -15,6 +15,9 @@ import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.RouteStep
 import com.example.nagivator.domain.model.TravelMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType
@@ -282,15 +285,17 @@ class RoutingRepository {
 
     /**
      * Computes a driving route avoiding all [blockedPoints]:
-     * 1. Evaluates OSRM `alternatives=true` first.
-     * 2. Falls back to perpendicular detour via-points on both sides of the first blocked point.
+     * 1. Evaluates OSRM `alternatives=true` first (unless [skipDirectAlternatives] is set).
+     * 2. Runs two parallel stages of metric `cos(lat)`-corrected single-via and 2-point
+     *    bypass corridors on both sides of the blocked segment.
      */
     suspend fun getAlternativeRouteAvoidingAll(
         waypoints: List<LocationPoint>,
         blockedPoints: List<LocationPoint>,
         mode: TravelMode = TravelMode.CAR,
         carSpeedPref: SpeedPreference = SpeedPreference.NORMAL,
-        avoidanceRadiusMeters: Float = 220f
+        avoidanceRadiusMeters: Float = 220f,
+        skipDirectAlternatives: Boolean = false
     ): Result<RouteResult> = withContext(Dispatchers.IO) {
         runCatching {
             if (waypoints.size < 2) throw IllegalArgumentException("Mindestens 2 Wegpunkte erforderlich")
@@ -298,68 +303,102 @@ class RoutingRepository {
                 throw IOException("Offline-Modus aktiv")
             }
             val osrmProfile = if (mode == TravelMode.FOOT) "foot" else "driving"
-            val coordsStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-
-            // 1. Try OSRM alternatives=true
-            val bearingsParam = buildOsrmBearingsParam(waypoints, mode)
-            val response = fetchOsrmWithBearingFallback(
-                profile = osrmProfile,
-                coordinates = coordsStr,
-                alternatives = true,
-                bearings = bearingsParam
-            )
-            val parsedAlternatives = response.routes.map {
-                parseOsrmRoute(it, waypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
-            }
-            val cleanAlternative = selectRouteAvoidingAllPoints(
-                candidates = parsedAlternatives,
-                blockedPoints = blockedPoints,
-                avoidanceRadiusMeters = avoidanceRadiusMeters
-            )
-            if (cleanAlternative != null) {
-                return@runCatching cleanAlternative
-            }
-
-            // 2. Fallback: parallel 2-point bypass corridors around primary closure on both sides
-            val primaryBlocked = blockedPoints.firstOrNull()
-                ?: throw IllegalStateException("Keine Sperrpunkte angegeben")
             val start = waypoints.first()
             val dest = waypoints.last()
+            val effectiveBlocked = blockedPoints.filter { pt ->
+                CarNavigationHelper.haversineMeters(start.latitude, start.longitude, pt.latitude, pt.longitude) > 250.0 &&
+                    CarNavigationHelper.haversineMeters(dest.latitude, dest.longitude, pt.latitude, pt.longitude) > 250.0
+            }.ifEmpty { blockedPoints }
+
+            // 1. Try OSRM alternatives=true unless caller already evaluated them
+            if (!skipDirectAlternatives) {
+                val coordsStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
+                val bearingsParam = buildOsrmBearingsParam(waypoints, mode)
+                val response = fetchOsrmWithBearingFallback(
+                    profile = osrmProfile,
+                    coordinates = coordsStr,
+                    alternatives = true,
+                    bearings = bearingsParam
+                )
+                val parsedAlternatives = response.routes.map {
+                    parseOsrmRoute(it, waypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
+                }
+                val cleanAlternative = selectRouteAvoidingAllPoints(
+                    candidates = parsedAlternatives,
+                    blockedPoints = effectiveBlocked,
+                    avoidanceRadiusMeters = avoidanceRadiusMeters
+                )
+                if (cleanAlternative != null) {
+                    return@runCatching cleanAlternative
+                }
+            }
+
+            // 2. Parallel metric cos(lat)-corrected bypass search (2 stages)
+            val primaryBlocked = effectiveBlocked.getOrNull(effectiveBlocked.size / 2)
+                ?: throw IllegalStateException("Keine Sperrpunkte angegeben")
             val directDistMeters = CarNavigationHelper.haversineMeters(
                 start.latitude, start.longitude,
                 dest.latitude, dest.longitude
             )
-            val bypassStages = if (directDistMeters < 25_000.0) {
-                listOf(0.012 to 0.004, 0.020 to 0.010)
+
+            val sides = listOf(1.0, -1.0)
+            val stages: List<List<List<LocationPoint>>> = if (directDistMeters < 25_000.0) {
+                listOf(
+                    buildList {
+                        for (side in sides) {
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 2_000.0), dest))
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 3_200.0), dest))
+                            val (v1, v2) = computeMetricBypassCorridor(start, dest, primaryBlocked, side, 2_200.0, 800.0)
+                            add(listOf(start, v1, v2, dest))
+                        }
+                    },
+                    buildList {
+                        for (side in sides) {
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 4_800.0), dest))
+                            val (v1, v2) = computeMetricBypassCorridor(start, dest, primaryBlocked, side, 4_200.0, 1_400.0)
+                            add(listOf(start, v1, v2, dest))
+                        }
+                    }
+                )
             } else {
-                listOf(0.025 to 0.012, 0.042 to 0.020)
+                listOf(
+                    buildList {
+                        for (side in sides) {
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 3_500.0), dest))
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 6_000.0), dest))
+                            val (v1, v2) = computeMetricBypassCorridor(start, dest, primaryBlocked, side, 4_000.0, 1_500.0)
+                            add(listOf(start, v1, v2, dest))
+                        }
+                    },
+                    buildList {
+                        for (side in sides) {
+                            add(listOf(start, computeMetricBypassPoint(start, dest, primaryBlocked, side, 10_000.0), dest))
+                            val (v1, v2) = computeMetricBypassCorridor(start, dest, primaryBlocked, side, 8_000.0, 3_000.0)
+                            add(listOf(start, v1, v2, dest))
+                        }
+                    }
+                )
             }
 
-            val detourCandidates = mutableListOf<RouteResult>()
-            for ((offsetDeg, spanDeg) in bypassStages) {
-                for (sideSign in listOf(1.0, -1.0)) {
-                    val (v1, v2) = computeBypassCorridorPoints(
-                        start = start,
-                        dest = dest,
-                        blocked = primaryBlocked,
-                        sideSign = sideSign,
-                        offsetDeg = offsetDeg,
-                        spanDeg = spanDeg
-                    )
-                    val detourWaypoints = listOf(start, v1, v2, dest)
-                    val detourCoords = detourWaypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-                    val detourResp = runCatching {
-                        fetchOsrmWithBearingFallback(
-                            profile = osrmProfile,
-                            coordinates = detourCoords,
-                            bearings = buildOsrmBearingsParam(detourWaypoints, mode)
-                        )
-                    }.getOrNull() ?: continue
-                    detourResp.routes.firstOrNull()?.let { r ->
-                        detourCandidates.add(parseOsrmRoute(r, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref))
-                    }
+            for (stageWaypoints in stages) {
+                val candidates = coroutineScope {
+                    stageWaypoints.map { detourWaypoints ->
+                        async {
+                            val detourCoords = detourWaypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
+                            val detourResp = runCatching {
+                                fetchOsrmWithBearingFallback(
+                                    profile = osrmProfile,
+                                    coordinates = detourCoords,
+                                    bearings = buildOsrmBearingsParam(detourWaypoints, mode)
+                                )
+                            }.getOrNull() ?: return@async null
+                            detourResp.routes.firstOrNull()?.let { r ->
+                                parseOsrmRoute(r, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
-                val clean = selectRouteAvoidingAllPoints(detourCandidates, blockedPoints, avoidanceRadiusMeters)
+                val clean = selectRouteAvoidingAllPoints(candidates, effectiveBlocked, avoidanceRadiusMeters)
                 if (clean != null) {
                     return@runCatching clean
                 }
@@ -517,6 +556,7 @@ class RoutingRepository {
 
     companion object {
         private const val APP_USER_AGENT = "Nagivator/1.0 (Android App; com.verhuelsdonk.navigator)"
+        private const val METERS_PER_DEG_LAT = 111_320.0
 
         @Volatile
         var debugSimulateOfflineSearch: Boolean = false
@@ -626,6 +666,81 @@ class RoutingRepository {
             val v2 = LocationPoint(
                 latitude = blocked.latitude + uLat * spanDeg + perpLat * offsetDeg * sideSign,
                 longitude = blocked.longitude + uLon * spanDeg + perpLon * offsetDeg * sideSign,
+                name = "Umleitung 2"
+            )
+            return v1 to v2
+        }
+
+        private data class MetricBasis(
+            val metersPerDegLon: Double,
+            val uN: Double,
+            val uE: Double,
+            val pN: Double,
+            val pE: Double
+        )
+
+        private fun metricBasis(
+            start: LocationPoint,
+            dest: LocationPoint,
+            blocked: LocationPoint,
+            sideSign: Double
+        ): MetricBasis {
+            val cosLat = kotlin.math.cos(Math.toRadians(blocked.latitude)).coerceAtLeast(0.1)
+            val metersPerDegLon = METERS_PER_DEG_LAT * cosLat
+            val dN = (dest.latitude - start.latitude) * METERS_PER_DEG_LAT
+            val dE = (dest.longitude - start.longitude) * metersPerDegLon
+            val len = kotlin.math.hypot(dN, dE).coerceAtLeast(1.0)
+            val uN = dN / len
+            val uE = dE / len
+            return MetricBasis(
+                metersPerDegLon = metersPerDegLon,
+                uN = uN,
+                uE = uE,
+                pN = -uE * sideSign,
+                pE = uN * sideSign
+            )
+        }
+
+        /**
+         * Computes a single detour via-point [offsetMeters] perpendicular to the [start]->[dest]
+         * travel axis in true `cos(lat)`-corrected meters around [blocked].
+         */
+        fun computeMetricBypassPoint(
+            start: LocationPoint,
+            dest: LocationPoint,
+            blocked: LocationPoint,
+            sideSign: Double,
+            offsetMeters: Double
+        ): LocationPoint {
+            val b = metricBasis(start, dest, blocked, sideSign)
+            return LocationPoint(
+                latitude = blocked.latitude + (b.pN * offsetMeters) / METERS_PER_DEG_LAT,
+                longitude = blocked.longitude + (b.pE * offsetMeters) / b.metersPerDegLon,
+                name = "Ausweichpunkt"
+            )
+        }
+
+        /**
+         * Computes a 2-point parallel bypass corridor in true `cos(lat)`-corrected meters
+         * flanking [blocked] at perpendicular [offsetMeters] and forward/backward [spanMeters].
+         */
+        fun computeMetricBypassCorridor(
+            start: LocationPoint,
+            dest: LocationPoint,
+            blocked: LocationPoint,
+            sideSign: Double,
+            offsetMeters: Double,
+            spanMeters: Double
+        ): Pair<LocationPoint, LocationPoint> {
+            val b = metricBasis(start, dest, blocked, sideSign)
+            val v1 = LocationPoint(
+                latitude = blocked.latitude + (b.pN * offsetMeters - b.uN * spanMeters) / METERS_PER_DEG_LAT,
+                longitude = blocked.longitude + (b.pE * offsetMeters - b.uE * spanMeters) / b.metersPerDegLon,
+                name = "Umleitung 1"
+            )
+            val v2 = LocationPoint(
+                latitude = blocked.latitude + (b.pN * offsetMeters + b.uN * spanMeters) / METERS_PER_DEG_LAT,
+                longitude = blocked.longitude + (b.pE * offsetMeters + b.uE * spanMeters) / b.metersPerDegLon,
                 name = "Umleitung 2"
             )
             return v1 to v2

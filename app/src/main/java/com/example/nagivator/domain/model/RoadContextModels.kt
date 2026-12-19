@@ -31,8 +31,12 @@ data class TrafficIncident(
     val longitude: Double,
     val isBlocked: Boolean = false,
     val delaySeconds: Int? = null,
-    val source: String = "Autobahn"
-)
+    val source: String = "Autobahn",
+    val avoidancePoints: List<LocationPoint> = emptyList()
+) {
+    fun effectiveAvoidancePoints(): List<LocationPoint> =
+        avoidancePoints.ifEmpty { listOf(LocationPoint(latitude, longitude)) }
+}
 
 data class RoadContextSnapshot(
     val speedLimitKmh: Int?,

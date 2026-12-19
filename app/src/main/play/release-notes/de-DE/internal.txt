@@ -1,4 +1,1 @@
-Lokale Baustellen & Sperrungen deutlich verbessert:
-• Optionaler TomTom Traffic API-Key (lokal unter Profil → Erweitert → Verkehr & Sperrungen) für lokale Sperrungen, Baustellen & Staus europaweit.
-• Eigene Sperrungen mit Ablaufdatum (7/14/30 Tage per Long-Click oder 1-Tap „Straße voraus gesperrt“ in Navigation & Android Auto).
-• Neue verkehr.nrw-Außerorts-Layer, Vorab-Prüfung & 2-Punkt-Umleitung.
+Zuverlässigere Umfahrung lokaler Vollsperrungen (inkl. TomTom & mehrstufiger metrischer Bypass-Korridore), vollständige LineString-Vermeidung, Routenplaner-Sperrungsprüfung und neues Sperrungs-/Warnungs-Banner in der Routenvorschau.

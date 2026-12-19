@@ -54,8 +54,12 @@ import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.TravelMode
 
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.domain.model.PoiIconRegistry
 import com.example.nagivator.domain.model.RouteWeatherForecast
+import com.example.nagivator.domain.model.TrafficIncident
+import com.example.nagivator.domain.model.TrafficIncidentType
 import com.example.nagivator.ui.components.ElevationProfileView
 import com.example.nagivator.ui.components.RouteWeatherStrip
 
@@ -234,6 +238,7 @@ fun PoiDetailsCard(
 fun RouteCard(
     route: RouteResult,
     alternativeRoutes: List<RouteResult> = emptyList(),
+    trafficIncidents: List<TrafficIncident> = emptyList(),
     routeWeather: RouteWeatherForecast? = null,
     isLoadingRouteWeather: Boolean = false,
     selectedPoi: PoiEntity?,
@@ -365,6 +370,65 @@ fun RouteCard(
                         text = "Kein Internet – Luftlinie wird angezeigt",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            if (!isNavigating && currentTravelMode == TravelMode.CAR && trafficIncidents.isNotEmpty()) {
+                val blocking = trafficIncidents.filter {
+                    it.type == TrafficIncidentType.CLOSURE || it.isBlocked
+                }
+                val (bannerText, bgColor, fgColor) = if (blocking.isNotEmpty()) {
+                    val first = blocking.first()
+                    val stillCrossing = route.geometryPoints.size >= 2 && blocking.any { inc ->
+                        val startPt = route.geometryPoints.first()
+                        val endPt = route.geometryPoints.last()
+                        inc.effectiveAvoidancePoints().any { pt ->
+                            val farFromEndpoints =
+                                CarNavigationHelper.haversineMeters(
+                                    startPt.latitude, startPt.longitude, pt.latitude, pt.longitude
+                                ) > 250.0 &&
+                                    CarNavigationHelper.haversineMeters(
+                                        endPt.latitude, endPt.longitude, pt.latitude, pt.longitude
+                                    ) > 250.0
+                            farFromEndpoints &&
+                                CarNavigationHelper.distanceToPolyline(pt, route.geometryPoints).first <= 220f
+                        }
+                    }
+                    if (stillCrossing) {
+                        Triple(
+                            "Sperrung auf ${first.roadId} (${first.source}) – keine Umfahrung gefunden",
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    } else {
+                        Triple(
+                            "Umleitung um Sperrung (${first.roadId} • ${first.source})",
+                            MaterialTheme.colorScheme.primaryContainer,
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                } else {
+                    val first = trafficIncidents.first()
+                    Triple(
+                        "${first.title} (${first.roadId} • ${first.source})",
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = bgColor,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = bannerText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = fgColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
