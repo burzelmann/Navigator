@@ -5,8 +5,11 @@ import com.example.nagivator.data.remote.OsmMapApi
 import com.example.nagivator.data.remote.OsmMapElement
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.RoadContextSnapshot
+import com.example.nagivator.domain.model.RoadHazard
+import com.example.nagivator.domain.model.RoadHazardType
 import com.example.nagivator.domain.model.RoadSignal
 import com.example.nagivator.domain.model.RoadSignalType
+import java.util.Calendar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -35,7 +38,8 @@ class RoadContextRepository {
         val centerLon: Double,
         val fetchedAtMs: Long,
         val roads: List<CachedRoadWay>,
-        val signals: List<RoadSignal>
+        val signals: List<RoadSignal>,
+        val hazards: List<RoadHazard>
     )
 
     private val json = Json {
@@ -106,7 +110,8 @@ class RoadContextRepository {
                 signals = activeArea.signals,
                 centerLat = activeArea.centerLat,
                 centerLon = activeArea.centerLon,
-                fetchedAtMs = activeArea.fetchedAtMs
+                fetchedAtMs = activeArea.fetchedAtMs,
+                hazards = activeArea.hazards
             )
         }
 
@@ -118,6 +123,8 @@ class RoadContextRepository {
     ): CachedArea {
         val nodeMap = HashMap<Long, LocationPoint>(elements.size)
         val signals = mutableListOf<RoadSignal>()
+        val hazards = mutableListOf<RoadHazard>()
+        val nowCal = Calendar.getInstance()
 
         for (el in elements) {
             if (el.type == "node" && el.lat != null && el.lon != null) {
@@ -132,6 +139,9 @@ class RoadContextRepository {
                 if (sigType != null) {
                     signals.add(RoadSignal(el.id, sigType, el.lat, el.lon))
                 }
+                parseHazardFromOsmTags("n_${el.id}", el.lat, el.lon, el.tags, nowCal)?.let {
+                    hazards.add(it)
+                }
             }
         }
 
@@ -142,11 +152,16 @@ class RoadContextRepository {
             val pts = el.nodes.mapNotNull { nodeMap[it] }
             if (pts.size < 2) continue
 
+            val avgLat = pts.map { it.latitude }.average()
+            val avgLon = pts.map { it.longitude }.average()
+
             val junction = tags["junction"]
             if (junction == "roundabout" || junction == "circular") {
-                val avgLat = pts.map { it.latitude }.average()
-                val avgLon = pts.map { it.longitude }.average()
                 signals.add(RoadSignal(el.id, RoadSignalType.ROUNDABOUT, avgLat, avgLon))
+            }
+
+            parseHazardFromOsmTags("w_${el.id}", avgLat, avgLon, tags, nowCal)?.let {
+                hazards.add(it)
             }
 
             val hw = tags["highway"] ?: continue
@@ -158,13 +173,18 @@ class RoadContextRepository {
             val grid = if (it.type == RoadSignalType.ROUNDABOUT) 1500 else 3000
             "${it.type}_${(it.latitude * grid).toInt()}_${(it.longitude * grid).toInt()}"
         }
+        val dedupedHazards = hazards.distinctBy {
+            val grid = 1000 // ~100 m deduplication grid
+            "${it.type}_${(it.latitude * grid).toInt()}_${(it.longitude * grid).toInt()}"
+        }
 
         return CachedArea(
             centerLat = centerLat,
             centerLon = centerLon,
             fetchedAtMs = nowMs,
             roads = roads,
-            signals = dedupedSignals
+            signals = dedupedSignals,
+            hazards = dedupedHazards
         )
     }
 
@@ -205,6 +225,71 @@ class RoadContextRepository {
                 lat - dLat,
                 lon + dLon,
                 lat + dLat
+            )
+        }
+
+        /**
+         * Extracts physical road hazards from OSM tags while strictly excluding all speed-camera,
+         * enforcement, and radar tags.
+         */
+        fun parseHazardFromOsmTags(
+            id: String,
+            lat: Double,
+            lon: Double,
+            tags: Map<String, String>,
+            nowCalendar: Calendar = Calendar.getInstance()
+        ): RoadHazard? {
+            if (tags.isEmpty()) return null
+
+            // Hard blocklist: never surface speed cameras, radar, or enforcement nodes
+            val hw = tags["highway"]?.lowercase(Locale.US).orEmpty()
+            if (hw == "speed_camera") return null
+            val hasBlockedKey = tags.keys.any { k ->
+                val kl = k.lowercase(Locale.US)
+                kl.contains("enforcement") || kl.contains("speed_camera") || kl.contains("radar")
+            }
+            if (hasBlockedKey) return null
+            val hasBlockedValue = tags.values.any { v ->
+                val vl = v.lowercase(Locale.US)
+                vl.contains("speed_camera") || vl.contains("radar")
+            }
+            if (hasBlockedValue) return null
+
+            val hazardTag = tags["hazard"]?.lowercase(Locale.US).orEmpty()
+            val railway = tags["railway"]?.lowercase(Locale.US).orEmpty()
+            val amenity = tags["amenity"]?.lowercase(Locale.US).orEmpty()
+            val trafficZone = tags["zone:traffic"]?.lowercase(Locale.US).orEmpty()
+
+            val hazardType = when {
+                railway == "level_crossing" -> RoadHazardType.LEVEL_CROSSING
+                hazardTag.contains("animal") || hazardTag.contains("deer") || hazardTag.contains("wildlife") ->
+                    RoadHazardType.ANIMAL_CROSSING
+                hazardTag.contains("curve") || hazardTag.contains("bend") ->
+                    RoadHazardType.SHARP_CURVE
+                hazardTag.contains("falling_rock") || hazardTag.contains("rockfall") ->
+                    RoadHazardType.FALLING_ROCKS
+                hazardTag.contains("slippery") || hazardTag.contains("icy") ->
+                    RoadHazardType.SLIPPERY_ROAD
+                hazardTag.contains("steep") ->
+                    RoadHazardType.STEEP_GRADE
+                amenity == "school" || trafficZone.contains("school") -> {
+                    val day = nowCalendar.get(Calendar.DAY_OF_WEEK)
+                    val hour = nowCalendar.get(Calendar.HOUR_OF_DAY)
+                    val isSchoolDay = day in Calendar.MONDAY..Calendar.FRIDAY
+                    if (isSchoolDay && hour in 7..16) RoadHazardType.SCHOOL_ZONE else null
+                }
+                else -> null
+            } ?: return null
+
+            val label = tags["name"]?.takeIf { it.isNotBlank() }?.let { "${hazardType.label}: $it" }
+                ?: hazardType.label
+            return RoadHazard(
+                id = "haz_$id",
+                type = hazardType,
+                label = label,
+                latitude = lat,
+                longitude = lon,
+                source = "OSM"
             )
         }
 

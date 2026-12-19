@@ -232,6 +232,23 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        viewModelScope.launch {
+            NavigationStateHolder.activeRoute.collect { autoRoute ->
+                if (NavigationStateHolder.isNavigating.value &&
+                    autoRoute != null &&
+                    autoRoute != _uiState.value.activeRoute
+                ) {
+                    _uiState.update { it.copy(activeRoute = autoRoute) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            NavigationStateHolder.currentLocation.collect { simLoc ->
+                if (NavigationStateHolder.isSimulatedLocationActive && simLoc != null) {
+                    _uiState.update { it.copy(currentLocation = simLoc) }
+                }
+            }
+        }
     }
 
     private var locationJob: Job? = null
@@ -242,6 +259,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             locationRepository.getLocationUpdates()
                 .catch { /* ignore location errors */ }
                 .collect { location ->
+                    if (NavigationStateHolder.isSimulatedLocationActive) {
+                        return@collect
+                    }
                     val isFirstFix = _uiState.value.currentLocation == null
                     val stabilizedLocation = if (_uiState.value.travelMode == TravelMode.CAR) {
                         CarNavigationHelper.preserveBearingIfStationary(
@@ -280,6 +300,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(application)
     private var phoneTrafficJob: Job? = null
     private val announcedPhoneTrafficIds = mutableSetOf<String>()
+    private val announcedPhoneHazardIds = mutableSetOf<String>()
+    private var lastPhoneHazardAnnouncementMs: Long = 0L
+    private var dismissedPhoneJamKey: String? = null
 
     private fun checkNavigationProgress(currentLoc: LocationPoint) {
         val state = _uiState.value
@@ -294,6 +317,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             val activeStep = steps.getOrNull(currentIndex)
             if (activeStep != null && currentLoc.speedMps > 0f) {
                 speedProfileRepository.recordLiveSpeedSample(activeStep, currentLoc.speedMps)
+            }
+            if (userSettingsRepository.settings.value.warnRoadHazards) {
+                checkPhoneUpcomingHazards(currentLoc, route)
             }
         }
 
@@ -1110,21 +1136,60 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         } ?: emptyList()
 
         NavigationStateHolder.updateTrafficIncidents(incidents)
+        val totalDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+        val primaryWithDelay = primary.copy(trafficDelaySeconds = totalDelaySec)
+        val routesWithDelay = listOf(primaryWithDelay) + routes.drop(1)
 
         val blockingIncidents = incidents
             .filter { it.type == TrafficIncidentType.CLOSURE || it.isBlocked }
         val blockingPoints = blockingIncidents
             .flatMap { it.effectiveAvoidancePoints() }
             .distinctBy { "${it.latitude},${it.longitude}" }
-        if (blockingPoints.isEmpty()) return routes
+        if (blockingPoints.isEmpty()) {
+            // Check dynamic jam detour on route preview when jam delay >= 8 min
+            if (totalDelaySec >= 480) {
+                val jamPoints = incidents
+                    .filter { (it.delaySeconds ?: 0) >= 180 }
+                    .flatMap { it.effectiveAvoidancePoints() }
+                    .distinctBy { "${it.latitude},${it.longitude}" }
+                if (jamPoints.isNotEmpty()) {
+                    val jamDetour = withTimeoutOrNull(7_000L) {
+                        routingRepository.getAlternativeRouteAvoidingAll(
+                            waypoints = waypoints,
+                            blockedPoints = jamPoints,
+                            mode = TravelMode.CAR,
+                            carSpeedPref = carSpeedPref,
+                            skipDirectAlternatives = true
+                        ).getOrNull()
+                    }
+                    if (jamDetour != null &&
+                        TrafficRepository.isPlausibleClosureDetour(jamDetour.totalDistanceMeters, primary.totalDistanceMeters, isUserReportedClosure = false)
+                    ) {
+                        val detourIncidents = withTimeoutOrNull(3_000L) {
+                            runCatching { trafficRepository.fetchIncidentsOnRoute(jamDetour, userClosures) }.getOrNull()
+                        } ?: emptyList()
+                        val detourDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(detourIncidents)
+                        val detourWithDelay = jamDetour.copy(trafficDelaySeconds = detourDelaySec)
+                        val savedSec = TrafficRepository.evaluateJamDetourSavingSeconds(
+                            primaryWithDelay.effectiveDurationSeconds,
+                            detourWithDelay.effectiveDurationSeconds
+                        )
+                        if (savedSec != null) {
+                            return listOf(detourWithDelay) + routesWithDelay
+                        }
+                    }
+                }
+            }
+            return routesWithDelay
+        }
 
         val cleanAlternative = RoutingRepository.selectRouteAvoidingAllPoints(
-            candidates = routes,
+            candidates = routesWithDelay,
             blockedPoints = blockingPoints,
             avoidanceRadiusMeters = 220f
         )
         if (cleanAlternative != null) {
-            return listOf(cleanAlternative) + routes.filter { it !== cleanAlternative }
+            return listOf(cleanAlternative) + routesWithDelay.filter { it !== cleanAlternative }
         }
 
         val allowLocalBypass = blockingIncidents.any {
@@ -1145,9 +1210,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 isUserReportedClosure = allowLocalBypass
             )
         ) {
-            return listOf(detour) + routes
+            return listOf(detour) + routesWithDelay
         }
-        return routes
+        return routesWithDelay
     }
 
     fun saveCandidateAsPoi(title: String, description: String = "", iconName: String = "place", isFavorite: Boolean = true) {
@@ -1407,9 +1472,55 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         startPhoneTrafficPolling()
     }
 
+    private fun checkPhoneUpcomingHazards(currentLoc: LocationPoint, route: RouteResult) {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastPhoneHazardAnnouncementMs < 25_000L) return
+        val hazards = NavigationStateHolder.roadHazards.value
+        if (hazards.isEmpty() || route.geometryPoints.size < 2) return
+        for (haz in hazards) {
+            if (haz.id in announcedPhoneHazardIds) continue
+            val dist = CarNavigationHelper.haversineMeters(
+                currentLoc.latitude, currentLoc.longitude,
+                haz.latitude, haz.longitude
+            )
+            if (dist in 30.0..320.0) {
+                val polyDist = CarNavigationHelper.distanceToPolyline(
+                    LocationPoint(haz.latitude, haz.longitude),
+                    route.geometryPoints
+                ).first
+                if (polyDist <= 60f) {
+                    announcedPhoneHazardIds.add(haz.id)
+                    lastPhoneHazardAnnouncementMs = nowMs
+                    voiceGuidance.setMuted(_uiState.value.isMuted)
+                    voiceGuidance.speak(haz.type.spokenWarning)
+                    break
+                }
+            }
+        }
+    }
+
+    fun acceptJamDetourProposal() {
+        val proposal = NavigationStateHolder.pendingJamDetour.value ?: return
+        NavigationStateHolder.clearJamDetourProposal()
+        NavigationStateHolder.updateRoute(proposal.route)
+        phoneGuidanceEngine.reset()
+        _uiState.update {
+            it.copy(
+                activeRoute = proposal.route,
+                currentRouteStepIndex = 0
+            )
+        }
+    }
+
+    fun dismissJamDetourProposal() {
+        NavigationStateHolder.clearJamDetourProposal()
+    }
+
     private fun startPhoneTrafficPolling() {
         phoneTrafficJob?.cancel()
         announcedPhoneTrafficIds.clear()
+        announcedPhoneHazardIds.clear()
+        dismissedPhoneJamKey = null
         phoneTrafficJob = viewModelScope.launch {
             while (true) {
                 val state = _uiState.value
@@ -1423,12 +1534,70 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                     if (incidents != null) {
                         NavigationStateHolder.updateTrafficIncidents(incidents)
+                        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+                        val updatedRoute = route.copy(trafficDelaySeconds = liveDelaySec)
+                        if (updatedRoute.trafficDelaySeconds != route.trafficDelaySeconds) {
+                            NavigationStateHolder.updateRoute(updatedRoute)
+                            _uiState.update { it.copy(activeRoute = updatedRoute) }
+                        }
                         val firstClosure = incidents.firstOrNull {
                             (it.type == com.example.nagivator.domain.model.TrafficIncidentType.CLOSURE || it.isBlocked) &&
                                 announcedPhoneTrafficIds.add(it.id)
                         }
                         if (firstClosure != null) {
-                            handlePhoneClosureReroute(firstClosure, route)
+                            handlePhoneClosureReroute(firstClosure, updatedRoute)
+                        } else if (liveDelaySec >= 480) {
+                            val jamIncidents = incidents.filter { (it.delaySeconds ?: 0) >= 180 }
+                            val jamKey = jamIncidents.joinToString("|") { it.id }
+                            if (jamIncidents.isNotEmpty() && jamKey != dismissedPhoneJamKey) {
+                                val startLoc = _uiState.value.currentLocation ?: updatedRoute.geometryPoints.firstOrNull()
+                                val destLoc = updatedRoute.waypoints.lastOrNull() ?: updatedRoute.geometryPoints.lastOrNull()
+                                if (startLoc != null && destLoc != null) {
+                                    val jamPts = jamIncidents.flatMap { it.effectiveAvoidancePoints() }
+                                        .distinctBy { "${it.latitude},${it.longitude}" }
+                                    val carPref = userSettingsRepository.settings.value.carSpeed
+                                    val detour = routingRepository.getAlternativeRouteAvoidingAll(
+                                        waypoints = listOf(startLoc, destLoc),
+                                        blockedPoints = jamPts,
+                                        mode = TravelMode.CAR,
+                                        carSpeedPref = carPref,
+                                        skipDirectAlternatives = true
+                                    ).getOrNull()
+                                    if (detour != null && TrafficRepository.isPlausibleClosureDetour(detour.totalDistanceMeters, updatedRoute.totalDistanceMeters)) {
+                                        val detourInc = runCatching {
+                                            trafficRepository.fetchIncidentsOnRoute(detour, userClosures)
+                                        }.getOrDefault(emptyList())
+                                        val detourWithDelay = detour.copy(
+                                            trafficDelaySeconds = TrafficRepository.computeTotalRouteDelaySeconds(detourInc)
+                                        )
+                                        val savedSec = TrafficRepository.evaluateJamDetourSavingSeconds(
+                                            updatedRoute.effectiveDurationSeconds,
+                                            detourWithDelay.effectiveDurationSeconds
+                                        )
+                                        if (savedSec != null) {
+                                            val savedMin = (savedSec / 60).coerceAtLeast(1)
+                                            val roadName = jamIncidents.first().roadId.ifBlank { "Route" }
+                                            dismissedPhoneJamKey = jamKey
+                                            voiceGuidance.setMuted(_uiState.value.isMuted)
+                                            if (userSettingsRepository.settings.value.autoAcceptTrafficDetours) {
+                                                NavigationStateHolder.updateRoute(detourWithDelay)
+                                                phoneGuidanceEngine.reset()
+                                                _uiState.update { it.copy(activeRoute = detourWithDelay, currentRouteStepIndex = 0) }
+                                                voiceGuidance.speak("Stau auf $roadName. Schnellere Route spart $savedMin Minuten und wurde übernommen.")
+                                            } else {
+                                                NavigationStateHolder.proposeJamDetour(
+                                                    com.example.nagivator.domain.model.JamDetourProposal(
+                                                        route = detourWithDelay,
+                                                        timeSavedMinutes = savedMin,
+                                                        reason = "Umfährt Stau auf $roadName (+${liveDelaySec / 60} Min.)"
+                                                    )
+                                                )
+                                                voiceGuidance.speak("Stau auf $roadName. Schnellere Route spart $savedMin Minuten.")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             val newWarnings = incidents.filter { announcedPhoneTrafficIds.add(it.id) }
                             if (newWarnings.isNotEmpty()) {
@@ -1538,6 +1707,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         phoneTrafficJob?.cancel()
         phoneTrafficJob = null
         announcedPhoneTrafficIds.clear()
+        announcedPhoneHazardIds.clear()
+        dismissedPhoneJamKey = null
         phoneOffRouteDetector.reset()
         NavigationStateHolder.updateTrafficIncidents(emptyList())
         val currentState = _uiState.value

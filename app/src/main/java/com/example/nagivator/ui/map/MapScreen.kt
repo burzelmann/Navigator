@@ -246,6 +246,8 @@ fun MapScreen(
                 },
                 onReportClosureAhead = { viewModel.reportRoadBlockedAhead() },
                 onOpenTurnList = { showTurnListSheet = true },
+                onAcceptJamDetour = { viewModel.acceptJamDetourProposal() },
+                onDismissJamDetour = { viewModel.dismissJamDetourProposal() },
                 onResetNorth = {
                     mapController?.resetNorth()
                 },

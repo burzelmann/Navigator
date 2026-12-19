@@ -25,9 +25,11 @@ import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.data.repository.AppThemeMode
 import com.example.nagivator.data.repository.MapColorScheme
 import com.example.nagivator.data.repository.RoadContextRepository
+import com.example.nagivator.data.repository.TrafficRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RoadHazard
 import com.example.nagivator.domain.model.RoadSignal
 import com.example.nagivator.domain.model.RoadSignalType
 import com.example.nagivator.domain.model.RouteResult
@@ -47,8 +49,11 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
@@ -66,6 +71,8 @@ enum class CarCameraViewMode {
     ROUTE_OVERVIEW
 }
 
+private const val CAR_SRC_TOMTOM_FLOW = "car-src-tomtom-flow"
+private const val CAR_LYR_TOMTOM_FLOW = "car-lyr-tomtom-flow"
 private const val CAR_SRC_ROUTE = "car-route-src"
 private const val CAR_LYR_ROUTE_CASING = "car-route-casing"
 private const val CAR_LYR_ROUTE_CORE = "car-route-core"
@@ -84,6 +91,7 @@ private const val CAR_IMG_GIVEWAY = "car-img-giveway"
 private const val CAR_IMG_ROUNDABOUT = "car-img-roundabout"
 private const val CAR_IMG_CLOSURE = "car-img-closure"
 private const val CAR_IMG_WARN = "car-img-warn"
+private const val CAR_IMG_HAZARD = "car-img-hazard"
 
 /**
  * Android Auto SurfaceCallback backed by MapLibre Native GPU vector rendering
@@ -119,6 +127,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
 
     private var appliedIsDark: Boolean? = null
     private var appliedScheme: MapColorScheme? = null
+    private var appliedFlowKey: String? = null
     private var lastAmbientThemeCheckMs: Long = 0L
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
@@ -231,6 +240,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
         mapLibreMap = null
         appliedIsDark = null
         appliedScheme = null
+        appliedFlowKey = null
         try {
             mapView?.onPause()
             mapView?.onStop()
@@ -398,6 +408,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
         mainHandler.post {
             perspective = userSettingsRepository.settings.value.carMapPerspective
             applyThemeAndStyle(forceReload = false)
+            updateTrafficFlowLayer()
             updateSignalsLayer()
             updateRouteLayer()
             updateVehicleLayer()
@@ -458,6 +469,8 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
             }
             installCarLayers(style)
             loadedStyle = style
+            appliedFlowKey = null
+            updateTrafficFlowLayer()
             updateRouteLayer()
             updateSignalsLayer()
             updateVehicleLayer()
@@ -473,6 +486,7 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
         style.addImage(CAR_IMG_ROUNDABOUT, createCarRoundaboutBitmap())
         style.addImage(CAR_IMG_CLOSURE, createCarIncidentBitmap(Color.parseColor("#D32F2F")))
         style.addImage(CAR_IMG_WARN, createCarIncidentBitmap(Color.parseColor("#F57C00")))
+        style.addImage(CAR_IMG_HAZARD, createCarHazardTriangleBitmap())
 
         style.addSource(GeoJsonSource(CAR_SRC_ROUTE))
         style.addLayer(
@@ -547,6 +561,45 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
         }
     }
 
+    private fun updateTrafficFlowLayer() {
+        val style = loadedStyle ?: return
+        if (!style.isFullyLoaded) return
+        val settings = userSettingsRepository.settings.value
+        val isDark = appliedIsDark ?: resolveIsDark()
+        val flowUrl = if (settings.isTrafficFlowActive) {
+            TrafficRepository.buildTomTomFlowTileUrl(settings.tomtomApiKey, isDark)
+        } else {
+            null
+        }
+        val nextKey = flowUrl ?: "OFF"
+        if (appliedFlowKey == nextKey) return
+        appliedFlowKey = nextKey
+
+        if (style.getLayer(CAR_LYR_TOMTOM_FLOW) != null) {
+            style.removeLayer(CAR_LYR_TOMTOM_FLOW)
+        }
+        if (style.getSource(CAR_SRC_TOMTOM_FLOW) != null) {
+            style.removeSource(CAR_SRC_TOMTOM_FLOW)
+        }
+        if (flowUrl.isNullOrBlank()) return
+
+        runCatching {
+            val tileSet = TileSet("2.2.0", flowUrl).apply {
+                minZoom = 6f
+                maxZoom = 20f
+            }
+            style.addSource(RasterSource(CAR_SRC_TOMTOM_FLOW, tileSet, 256))
+            val layer = RasterLayer(CAR_LYR_TOMTOM_FLOW, CAR_SRC_TOMTOM_FLOW).withProperties(
+                PropertyFactory.rasterOpacity(0.82f)
+            )
+            if (style.getLayer(CAR_LYR_ROUTE_CASING) != null) {
+                style.addLayerBelow(layer, CAR_LYR_ROUTE_CASING)
+            } else {
+                style.addLayer(layer)
+            }
+        }
+    }
+
     private fun updateSignalsLayer() {
         val style = loadedStyle ?: return
         if (!style.isFullyLoaded) return
@@ -565,6 +618,17 @@ class CarMapSurfaceRenderer(private val carContext: CarContext) : SurfaceCallbac
                 features.add(
                     Feature.fromGeometry(Point.fromLngLat(sig.longitude, sig.latitude)).apply {
                         addStringProperty("icon", icon)
+                    }
+                )
+            }
+        }
+
+        if (userSettingsRepository.settings.value.warnRoadHazards) {
+            val hazards: List<RoadHazard> = NavigationStateHolder.roadHazards.value
+            hazards.forEach { haz ->
+                features.add(
+                    Feature.fromGeometry(Point.fromLngLat(haz.longitude, haz.latitude)).apply {
+                        addStringProperty("icon", CAR_IMG_HAZARD)
                     }
                 )
             }
@@ -940,4 +1004,34 @@ private class CarHudOverlayView(context: Context) : View(context) {
             textPaint.textAlign = Paint.Align.CENTER
         }
     }
+}
+
+private fun createCarHazardTriangleBitmap(): Bitmap {
+    val size = 68
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+    val tri = Path().apply {
+        moveTo(c, 8f)
+        lineTo(size - 8f, size - 10f)
+        lineTo(8f, size - 10f)
+        close()
+    }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBC02D") }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#212121")
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        strokeJoin = Paint.Join.ROUND
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#212121")
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    canvas.drawPath(tri, fill)
+    canvas.drawPath(tri, stroke)
+    canvas.drawText("!", c, size - 18f, textPaint)
+    return bmp
 }

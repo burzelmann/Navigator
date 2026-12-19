@@ -907,5 +907,59 @@ class TrafficRepository {
             }
             return detourDistanceMeters <= originalDistanceMeters * 1.60
         }
+
+        /**
+         * Builds a TomTom Traffic Flow v4 raster tile URL for MapLibre (`relative0` day / `relative0-dark` night).
+         * Returns `null` when no API key is configured.
+         */
+        fun buildTomTomFlowTileUrl(apiKey: String, isDark: Boolean): String? {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) return null
+            val style = if (isDark) "relative0-dark" else "relative0"
+            return "https://api.tomtom.com/traffic/map/4/tile/flow/$style/{z}/{x}/{y}.png?key=$cleanKey"
+        }
+
+        /**
+         * Sums live traffic delays along a route while spatially clustering nearby reports
+         * (within 800 m) to prevent double-counting when multiple providers report the same jam.
+         */
+        fun computeTotalRouteDelaySeconds(
+            incidents: List<TrafficIncident>,
+            maxCapSeconds: Int = 7_200
+        ): Int {
+            val delayIncidents = incidents.filter {
+                it.type != TrafficIncidentType.CLOSURE && (it.delaySeconds ?: 0) > 0
+            }
+            if (delayIncidents.isEmpty()) return 0
+
+            val clusters = mutableListOf<TrafficIncident>()
+            for (inc in delayIncidents) {
+                val existingIdx = clusters.indexOfFirst { other ->
+                    CarNavigationHelper.haversineMeters(
+                        other.latitude, other.longitude,
+                        inc.latitude, inc.longitude
+                    ) <= 800.0
+                }
+                if (existingIdx < 0) {
+                    clusters.add(inc)
+                } else if ((inc.delaySeconds ?: 0) > (clusters[existingIdx].delaySeconds ?: 0)) {
+                    clusters[existingIdx] = inc
+                }
+            }
+            return clusters.sumOf { (it.delaySeconds ?: 0).coerceAtLeast(0) }.coerceAtMost(maxCapSeconds)
+        }
+
+        /**
+         * Returns the time savings in seconds when [detourWithTrafficSec] beats [originalWithTrafficSec]
+         * by at least [minSavingsSeconds] (default 5 minutes), otherwise `null`.
+         */
+        fun evaluateJamDetourSavingSeconds(
+            originalWithTrafficSec: Double,
+            detourWithTrafficSec: Double,
+            minSavingsSeconds: Int = 300
+        ): Int? {
+            val saved = (originalWithTrafficSec - detourWithTrafficSec).toInt()
+            return if (saved >= minSavingsSeconds) saved else null
+        }
     }
 }

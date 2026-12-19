@@ -43,5 +43,6 @@ data class RoadContextSnapshot(
     val signals: List<RoadSignal>,
     val centerLat: Double,
     val centerLon: Double,
-    val fetchedAtMs: Long
+    val fetchedAtMs: Long,
+    val hazards: List<RoadHazard> = emptyList()
 )

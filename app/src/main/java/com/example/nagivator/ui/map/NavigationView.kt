@@ -89,6 +89,8 @@ fun NavigationView(
     onOpenFuelStations: () -> Unit = {},
     onReportClosureAhead: () -> Unit = {},
     onOpenTurnList: () -> Unit = {},
+    onAcceptJamDetour: () -> Unit = {},
+    onDismissJamDetour: () -> Unit = {},
     onResetNorth: () -> Unit,
     onStopNavigation: () -> Unit,
     modifier: Modifier = Modifier
@@ -111,8 +113,8 @@ fun NavigationView(
         }
     }
 
-    // Compute ETA time
-    val etaMillis = System.currentTimeMillis() + (route.totalDurationSeconds * 1000).toLong()
+    // Compute ETA time (including live traffic jam delay)
+    val etaMillis = System.currentTimeMillis() + (route.effectiveDurationSeconds * 1000).toLong()
     val etaFormatted = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(etaMillis)) + " Uhr"
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -267,7 +269,7 @@ fun NavigationView(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 16.dp),
+                .padding(end = 16.dp, bottom = 136.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FloatingActionButton(
@@ -351,6 +353,7 @@ fun NavigationView(
         }
 
         // 2b. Speed & Speed-Limit Badge (Bottom-Left above Cockpit)
+        val cockpitExtraDp = if (route.trafficDelayMinutes >= 3) 24.dp else 0.dp
         val speedLimitKmh by NavigationStateHolder.currentSpeedLimitKmh.collectAsState()
         val currentKmh = ((liveLoc?.speedMps ?: 0f) * 3.6f).roundToInt().coerceAtLeast(0)
         val isOverLimit = speedLimitKmh != null && speedLimitKmh!! > 0 && currentKmh > speedLimitKmh!! + 5
@@ -358,7 +361,7 @@ fun NavigationView(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = bottomPadding + 124.dp),
+                .padding(start = 16.dp, bottom = bottomPadding + 126.dp + cockpitExtraDp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -418,7 +421,7 @@ fun NavigationView(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomPadding + 124.dp, start = 76.dp, end = 76.dp),
+                    .padding(bottom = bottomPadding + 126.dp + cockpitExtraDp, start = 76.dp, end = 76.dp),
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f),
                 shadowElevation = 6.dp
@@ -457,6 +460,57 @@ fun NavigationView(
             }
         }
 
+        // 2d. Dynamic Jam Detour Confirmation Banner (when faster detour saves >= 5 min)
+        val pendingJamDetour by NavigationStateHolder.pendingJamDetour.collectAsState()
+        pendingJamDetour?.let { proposal ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = bottomPadding + 214.dp, start = 16.dp, end = 16.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shadowElevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Schnellere Route: spart ${proposal.timeSavedMinutes} Min.",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = proposal.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.TextButton(onClick = onDismissJamDetour) {
+                            Text("Ignorieren")
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onAcceptJamDetour,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Übernehmen")
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Bottom Cockpit (Untere Ankunfts-Anzeige)
         Surface(
             modifier = Modifier
@@ -475,25 +529,48 @@ fun NavigationView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = etaFormatted,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${route.formattedDuration} • ${route.formattedDistance}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Text(
+                        text = "${route.formattedDuration} • ${route.formattedDistance}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                    if (route.trafficDelayMinutes >= 3) {
+                        val badgeColor = if (route.trafficDelayMinutes >= 15) {
+                            Color(0xFFC62828)
+                        } else {
+                            Color(0xFFE65100)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = badgeColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "+${route.trafficDelayMinutes} Min. Stau",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = badgeColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
 
                 val context = LocalContext.current
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
                         onClick = {
@@ -530,11 +607,20 @@ fun NavigationView(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError
                         ),
-                        contentPadding = ButtonDefaults.ButtonWithIconContentPadding
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = null)
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("BEENDEN", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "BEENDEN",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }

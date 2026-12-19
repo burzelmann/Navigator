@@ -858,6 +858,9 @@ fun TrafficClosuresSettingsScreen(
     settings: UserSettings,
     userClosures: List<UserRoadClosureEntity>,
     onSetTomTomApiKey: (String) -> Unit,
+    onSetShowTrafficFlowLayer: (Boolean) -> Unit,
+    onSetAutoAcceptTrafficDetours: (Boolean) -> Unit,
+    onSetWarnRoadHazards: (Boolean) -> Unit,
     onDeleteUserClosure: (Long) -> Unit,
     onDeleteAllUserClosures: () -> Unit,
     onBack: () -> Unit
@@ -928,6 +931,34 @@ fun TrafficClosuresSettingsScreen(
                 text = "Key bleibt ausschließlich lokal auf diesem Gerät.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (settings.isTomTomTrafficConfigured) {
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsSwitchRow(
+                    title = "Farbigen Verkehrsfluss auf Karte zeigen",
+                    subtitle = "Grün/Gelb/Rot-Auslastung über TomTom Traffic Flow (automatisch passend zu Tag & Nacht).",
+                    checked = settings.showTrafficFlowLayer,
+                    onCheckedChange = onSetShowTrafficFlowLayer
+                )
+            }
+        }
+
+        SettingsSectionCard(
+            title = "Stau-Umfahrung & Gefahrenstellen",
+            icon = Icons.Default.DirectionsCar
+        ) {
+            SettingsSwitchRow(
+                title = "Schnellere Stau-Umfahrung automatisch übernehmen",
+                subtitle = "Standard: Aus – zeigt stattdessen ein Bestätigungs-Banner ab 5 Min. Zeitersparnis.",
+                checked = settings.autoAcceptTrafficDetours,
+                onCheckedChange = onSetAutoAcceptTrafficDetours
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingsSwitchRow(
+                title = "Vor Gefahrenstellen warnen",
+                subtitle = "Bahnübergänge, Wildwechsel, scharfe Kurven, Schulzonen & Unfälle (strikt ohne Blitzer).",
+                checked = settings.warnRoadHazards,
+                onCheckedChange = onSetWarnRoadHazards
             )
         }
 

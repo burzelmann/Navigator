@@ -27,11 +27,13 @@ import com.example.nagivator.data.repository.ParkedCarLocation
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RoadHazard
 import com.example.nagivator.domain.model.RoadSignal
 import com.example.nagivator.domain.model.RoadSignalType
 import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.TrafficIncident
 import com.example.nagivator.domain.model.TrafficIncidentType
+import com.example.nagivator.data.repository.TrafficRepository
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -45,8 +47,11 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.RasterLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
@@ -90,11 +95,17 @@ private const val SRC_ACTIVE_ROUTE = "nagivator-active-route-src"
 private const val LYR_ACTIVE_ROUTE_CASING = "nagivator-active-route-casing"
 private const val LYR_ACTIVE_ROUTE = "nagivator-active-route-lyr"
 
+private const val SRC_TOMTOM_FLOW = "nagivator-src-tomtom-flow"
+private const val LYR_TOMTOM_FLOW = "nagivator-lyr-tomtom-flow"
+
 private const val SRC_ROAD_SIGNALS = "nagivator-road-signals-src"
 private const val LYR_ROAD_SIGNALS = "nagivator-road-signals-lyr"
 
 private const val SRC_TRAFFIC_INCIDENTS = "nagivator-traffic-incidents-src"
 private const val LYR_TRAFFIC_INCIDENTS = "nagivator-traffic-incidents-lyr"
+
+private const val SRC_ROAD_HAZARDS = "nagivator-road-hazards-src"
+private const val LYR_ROAD_HAZARDS = "nagivator-road-hazards-lyr"
 
 private const val SRC_POIS = "nagivator-pois-src"
 private const val LYR_POIS = "nagivator-pois-lyr"
@@ -118,6 +129,7 @@ private const val IMG_SIG_TRAFFIC_LIGHT = "nagivator-sig-light"
 private const val IMG_SIG_STOP = "nagivator-sig-stop"
 private const val IMG_SIG_GIVE_WAY = "nagivator-sig-giveway"
 private const val IMG_SIG_ROUNDABOUT = "nagivator-sig-roundabout"
+private const val IMG_ROAD_HAZARD = "nagivator-road-hazard"
 private const val IMG_INC_CLOSURE = "nagivator-inc-closure"
 private const val IMG_INC_WARN = "nagivator-inc-warn"
 
@@ -154,6 +166,7 @@ fun MapLibreMapView(
         UserSettingsRepository.getInstance(context).settings
     }.collectAsState()
     val roadSignals by NavigationStateHolder.roadSignals.collectAsState()
+    val roadHazards by NavigationStateHolder.roadHazards.collectAsState()
     val trafficIncidents by NavigationStateHolder.activeTrafficIncidents.collectAsState()
 
     val latestPois by rememberUpdatedState(pois)
@@ -319,15 +332,42 @@ fun MapLibreMapView(
         }
     }
 
-    // Update Road Signals & Traffic Incidents
-    LaunchedEffect(loadedStyle, roadSignals, trafficIncidents, userSettings.showRoadSignals) {
+    // Update Road Signals, Traffic Incidents & Road Hazards
+    LaunchedEffect(
+        loadedStyle,
+        roadSignals,
+        roadHazards,
+        trafficIncidents,
+        userSettings.showRoadSignals,
+        userSettings.warnRoadHazards
+    ) {
         val style = loadedStyle ?: return@LaunchedEffect
         if (style.isFullyLoaded) {
             updateSignalsSource(
                 style,
                 if (userSettings.showRoadSignals) roadSignals else emptyList(),
-                trafficIncidents
+                trafficIncidents,
+                if (userSettings.warnRoadHazards) roadHazards else emptyList()
             )
+        }
+    }
+
+    // Update optional TomTom Traffic Flow Raster Layer (below route lines)
+    LaunchedEffect(
+        loadedStyle,
+        isDarkTheme,
+        userSettings.tomtomApiKey,
+        userSettings.showTrafficFlowLayer,
+        userSettings.offlineModeEnabled
+    ) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        if (style.isFullyLoaded) {
+            val flowUrl = if (userSettings.isTrafficFlowActive) {
+                TrafficRepository.buildTomTomFlowTileUrl(userSettings.tomtomApiKey, isDarkTheme)
+            } else {
+                null
+            }
+            updateTomTomFlowLayer(style, flowUrl)
         }
     }
 
@@ -491,6 +531,7 @@ private fun installOverlayLayers(style: Style) {
     style.addImage(IMG_SIG_ROUNDABOUT, createRoundaboutBitmap())
     style.addImage(IMG_INC_CLOSURE, createIncidentBitmap(Color.parseColor("#D32F2F"), "!"))
     style.addImage(IMG_INC_WARN, createIncidentBitmap(Color.parseColor("#F57C00"), "!"))
+    style.addImage(IMG_ROAD_HAZARD, createHazardTriangleBitmap())
 
     // 1. Alternative Routes
     style.addSource(GeoJsonSource(SRC_ALT_ROUTES))
@@ -544,6 +585,18 @@ private fun installOverlayLayers(style: Style) {
             PropertyFactory.iconSize(0.95f)
         ).apply {
             minZoom = 8.0f
+        }
+    )
+
+    style.addSource(GeoJsonSource(SRC_ROAD_HAZARDS))
+    style.addLayer(
+        SymbolLayer(LYR_ROAD_HAZARDS, SRC_ROAD_HAZARDS).withProperties(
+            PropertyFactory.iconImage(IMG_ROAD_HAZARD),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconSize(0.85f)
+        ).apply {
+            minZoom = 12.0f
         }
     )
 
@@ -699,10 +752,36 @@ private fun updateParkedCarSource(style: Style, parkedCar: ParkedCarLocation?) {
     src.setGeoJson(FeatureCollection.fromFeatures(features))
 }
 
+private fun updateTomTomFlowLayer(style: Style, flowTileUrl: String?) {
+    if (style.getLayer(LYR_TOMTOM_FLOW) != null) {
+        style.removeLayer(LYR_TOMTOM_FLOW)
+    }
+    if (style.getSource(SRC_TOMTOM_FLOW) != null) {
+        style.removeSource(SRC_TOMTOM_FLOW)
+    }
+    if (flowTileUrl.isNullOrBlank()) return
+    runCatching {
+        val tileSet = TileSet("2.2.0", flowTileUrl).apply {
+            minZoom = 6f
+            maxZoom = 20f
+        }
+        style.addSource(RasterSource(SRC_TOMTOM_FLOW, tileSet, 256))
+        val layer = RasterLayer(LYR_TOMTOM_FLOW, SRC_TOMTOM_FLOW).withProperties(
+            PropertyFactory.rasterOpacity(0.82f)
+        )
+        if (style.getLayer(LYR_ALT_ROUTES) != null) {
+            style.addLayerBelow(layer, LYR_ALT_ROUTES)
+        } else {
+            style.addLayer(layer)
+        }
+    }
+}
+
 private fun updateSignalsSource(
     style: Style,
     signals: List<RoadSignal>,
-    incidents: List<TrafficIncident>
+    incidents: List<TrafficIncident>,
+    hazards: List<RoadHazard> = emptyList()
 ) {
     val sigSrc = style.getSourceAs<GeoJsonSource>(SRC_ROAD_SIGNALS)
     if (sigSrc != null) {
@@ -729,6 +808,14 @@ private fun updateSignalsSource(
             }
         }
         incSrc.setGeoJson(FeatureCollection.fromFeatures(incidentFeatures))
+    }
+
+    val hazSrc = style.getSourceAs<GeoJsonSource>(SRC_ROAD_HAZARDS)
+    if (hazSrc != null) {
+        val hazardFeatures = hazards.map { haz ->
+            Feature.fromGeometry(Point.fromLngLat(haz.longitude, haz.latitude))
+        }
+        hazSrc.setGeoJson(FeatureCollection.fromFeatures(hazardFeatures))
     }
 }
 
@@ -875,4 +962,34 @@ private fun createRoundaboutBitmap(): Bitmap {
 
 private fun createIncidentBitmap(color: Int, label: String): Bitmap {
     return createPinBitmap(color, label)
+}
+
+private fun createHazardTriangleBitmap(): Bitmap {
+    val size = 68
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+    val tri = Path().apply {
+        moveTo(c, 8f)
+        lineTo(size - 8f, size - 10f)
+        lineTo(8f, size - 10f)
+        close()
+    }
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FBC02D") }
+    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#212121")
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        strokeJoin = Paint.Join.ROUND
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#212121")
+        textSize = 30f
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    canvas.drawPath(tri, fill)
+    canvas.drawPath(tri, stroke)
+    canvas.drawText("!", c, size - 18f, textPaint)
+    return bmp
 }

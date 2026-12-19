@@ -80,7 +80,10 @@ data class UserSettings(
     val tomtomApiKey: String = "",
     val avoidMotorways: Boolean = false,
     val avoidTolls: Boolean = false,
-    val avoidFerries: Boolean = false
+    val avoidFerries: Boolean = false,
+    val showTrafficFlowLayer: Boolean = true,
+    val autoAcceptTrafficDetours: Boolean = false,
+    val warnRoadHazards: Boolean = true
 ) {
     val avoidanceOptions: RouteAvoidanceOptions
         get() = RouteAvoidanceOptions(
@@ -88,6 +91,9 @@ data class UserSettings(
             avoidTolls = avoidTolls,
             avoidFerries = avoidFerries
         )
+
+    val isTrafficFlowActive: Boolean
+        get() = isTomTomTrafficConfigured && showTrafficFlowLayer && !offlineModeEnabled
 
     val isFuelSearchConfigured: Boolean
         get() = tankerkoenigApiKey.isNotBlank() && fuelType != null
@@ -150,6 +156,9 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
         val avoidMotorways = prefs.getBoolean("avoid_motorways", false)
         val avoidTolls = prefs.getBoolean("avoid_tolls", false)
         val avoidFerries = prefs.getBoolean("avoid_ferries", false)
+        val showTrafficFlowLayer = prefs.getBoolean("show_traffic_flow_layer", true)
+        val autoAcceptTrafficDetours = prefs.getBoolean("auto_accept_traffic_detours", false)
+        val warnRoadHazards = prefs.getBoolean("warn_road_hazards", true)
         val parkedCar = if (prefs.contains("parked_car_lat") && prefs.contains("parked_car_lon")) {
             ParkedCarLocation(
                 latitude = prefs.getFloat("parked_car_lat", 0f).toDouble(),
@@ -234,7 +243,10 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             tomtomApiKey = tomtomApiKey,
             avoidMotorways = avoidMotorways,
             avoidTolls = avoidTolls,
-            avoidFerries = avoidFerries
+            avoidFerries = avoidFerries,
+            showTrafficFlowLayer = showTrafficFlowLayer,
+            autoAcceptTrafficDetours = autoAcceptTrafficDetours,
+            warnRoadHazards = warnRoadHazards
         )
     }
 
@@ -384,6 +396,21 @@ class UserSettingsRepository private constructor(context: Context) : SharedPrefe
             defaultAvoidanceCache = updated.avoidanceOptions
             updated
         }
+    }
+
+    fun setShowTrafficFlowLayer(enabled: Boolean) {
+        prefs.edit().putBoolean("show_traffic_flow_layer", enabled).apply()
+        _settings.update { it.copy(showTrafficFlowLayer = enabled) }
+    }
+
+    fun setAutoAcceptTrafficDetours(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_accept_traffic_detours", enabled).apply()
+        _settings.update { it.copy(autoAcceptTrafficDetours = enabled) }
+    }
+
+    fun setWarnRoadHazards(enabled: Boolean) {
+        prefs.edit().putBoolean("warn_road_hazards", enabled).apply()
+        _settings.update { it.copy(warnRoadHazards = enabled) }
     }
 
     fun saveParkedCar(

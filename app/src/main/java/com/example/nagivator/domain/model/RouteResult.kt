@@ -36,8 +36,15 @@ data class RouteResult(
     val learnedRouteId: Long? = null,
     val hasToll: Boolean = false,
     val hasHighway: Boolean = false,
-    val hasFerry: Boolean = false
+    val hasFerry: Boolean = false,
+    val trafficDelaySeconds: Int = 0
 ) {
+    val effectiveDurationSeconds: Double
+        get() = totalDurationSeconds + trafficDelaySeconds.coerceAtLeast(0)
+
+    val trafficDelayMinutes: Int
+        get() = (trafficDelaySeconds / 60).coerceAtLeast(0)
+
     val formattedDistance: String
         get() = if (totalDistanceMeters >= 1000) {
             "%.1f km".format(totalDistanceMeters / 1000.0)
@@ -47,7 +54,7 @@ data class RouteResult(
 
     val formattedDuration: String
         get() {
-            val minutes = (totalDurationSeconds / 60.0).toInt()
+            val minutes = (effectiveDurationSeconds / 60.0).toInt()
             val hours = minutes / 60
             val remainingMins = minutes % 60
             return if (hours > 0) {

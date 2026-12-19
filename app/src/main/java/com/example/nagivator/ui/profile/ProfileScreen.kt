@@ -202,6 +202,9 @@ fun ProfileScreen(
                 settings = settings,
                 userClosures = userClosures,
                 onSetTomTomApiKey = viewModel::setTomTomApiKey,
+                onSetShowTrafficFlowLayer = viewModel::setShowTrafficFlowLayer,
+                onSetAutoAcceptTrafficDetours = viewModel::setAutoAcceptTrafficDetours,
+                onSetWarnRoadHazards = viewModel::setWarnRoadHazards,
                 onDeleteUserClosure = viewModel::deleteUserClosure,
                 onDeleteAllUserClosures = viewModel::deleteAllUserClosures,
                 onBack = { activeCategory = null }

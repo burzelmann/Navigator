@@ -1,1 +1,4 @@
-Neu in dieser Version: Autobahnen, Mautstraßen und Fähren lassen sich jetzt pro Fahrt oder dauerhaft vermeiden (auch in Android Auto). Außerdem kannst du Abfahrts- oder Ankunftszeiten planen, die komplette Abbiegeliste einsehen und geteilte Google-Maps-Links direkt in der App öffnen.
+Neu in dieser Version:
+• Farbige Verkehrsanzeige: Mit hinterlegtem TomTom-Schlüssel zeigt die Karte freien, zähen und stockenden Verkehr farbig an.
+• Stau-Ankunftszeit & Umfahrung: Staus werden in die Ankunftszeit eingerechnet. Spart eine Umfahrung mind. 5 Min., lässt sie sich per Tipp übernehmen.
+• Gefahrenstellen: Warnt vor Bahnübergängen, Wildwechsel, scharfen Kurven und Schulzonen – bewusst ohne Blitzer.

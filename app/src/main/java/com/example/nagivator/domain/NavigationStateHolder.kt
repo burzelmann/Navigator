@@ -1,6 +1,8 @@
 package com.example.nagivator.domain
 
+import com.example.nagivator.domain.model.JamDetourProposal
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RoadHazard
 import com.example.nagivator.domain.model.RoadSignal
 import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.TrafficIncident
@@ -33,6 +35,12 @@ object NavigationStateHolder {
     private val _roadSignals = MutableStateFlow<List<RoadSignal>>(emptyList())
     val roadSignals: StateFlow<List<RoadSignal>> = _roadSignals.asStateFlow()
 
+    private val _roadHazards = MutableStateFlow<List<RoadHazard>>(emptyList())
+    val roadHazards: StateFlow<List<RoadHazard>> = _roadHazards.asStateFlow()
+
+    private val _pendingJamDetour = MutableStateFlow<JamDetourProposal?>(null)
+    val pendingJamDetour: StateFlow<JamDetourProposal?> = _pendingJamDetour.asStateFlow()
+
     private val _activeTrafficIncidents = MutableStateFlow<List<TrafficIncident>>(emptyList())
     val activeTrafficIncidents: StateFlow<List<TrafficIncident>> = _activeTrafficIncidents.asStateFlow()
 
@@ -40,14 +48,16 @@ object NavigationStateHolder {
     val reportClosureAheadTrigger: StateFlow<Long> = _reportClosureAheadTrigger.asStateFlow()
 
     @Volatile
-    private var isSimulatedLocationActive = false
+    private var _isSimulatedLocationActive = false
+    val isSimulatedLocationActive: Boolean
+        get() = _isSimulatedLocationActive
 
     @Volatile
     var isCarNavigationActive: Boolean = false
         private set
 
     fun setSimulatedLocationActive(active: Boolean) {
-        isSimulatedLocationActive = active
+        _isSimulatedLocationActive = active
     }
 
     fun setCarNavigationActive(active: Boolean) {
@@ -55,7 +65,7 @@ object NavigationStateHolder {
     }
 
     fun updateLocation(point: LocationPoint, isSimulated: Boolean = false) {
-        if (isSimulatedLocationActive && !isSimulated) return
+        if (_isSimulatedLocationActive && !isSimulated) return
         _currentLocation.value = point
     }
 
@@ -85,11 +95,24 @@ object NavigationStateHolder {
         _isSpeaking.value = speaking
     }
 
-    fun updateRoadContext(speedLimitKmh: Int?, signals: List<RoadSignal>) {
+    fun updateRoadContext(
+        speedLimitKmh: Int?,
+        signals: List<RoadSignal>,
+        hazards: List<RoadHazard> = emptyList()
+    ) {
         if (speedLimitKmh != null) {
             _currentSpeedLimitKmh.value = speedLimitKmh
         }
         _roadSignals.value = signals
+        _roadHazards.value = hazards
+    }
+
+    fun proposeJamDetour(proposal: JamDetourProposal) {
+        _pendingJamDetour.value = proposal
+    }
+
+    fun clearJamDetourProposal() {
+        _pendingJamDetour.value = null
     }
 
     fun updateTrafficIncidents(incidents: List<TrafficIncident>) {
@@ -105,5 +128,7 @@ object NavigationStateHolder {
         _activeRoute.value = null
         _currentStepIndex.value = 0
         _activeTrafficIncidents.value = emptyList()
+        _roadHazards.value = emptyList()
+        _pendingJamDetour.value = null
     }
 }

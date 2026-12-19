@@ -69,6 +69,9 @@ class CarNavigationScreen(
     private val offRouteDetector = com.example.nagivator.domain.OffRouteDetector()
     private var hasArrived = false
     private val announcedIncidentIds = mutableSetOf<String>()
+    private val announcedHazardIds = mutableSetOf<String>()
+    private var lastHazardAnnouncementMs: Long = 0L
+    private var dismissedJamKey: String? = null
 
     init {
         marker = SCREEN_MARKER
@@ -150,6 +153,21 @@ class CarNavigationScreen(
                 }
             }
         }
+
+        // Refresh immediately when jam detour proposals arrive/clear or active route updates
+        lifecycleScope.launch {
+            NavigationStateHolder.pendingJamDetour.collectLatest {
+                invalidate()
+            }
+        }
+        lifecycleScope.launch {
+            NavigationStateHolder.activeRoute.collectLatest { route ->
+                if (route != null) {
+                    surfaceRenderer.updateRoute(route)
+                    invalidate()
+                }
+            }
+        }
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
@@ -166,14 +184,26 @@ class CarNavigationScreen(
             trafficRepository.fetchIncidentsOnRoute(route, userClosures)
         }.getOrNull() ?: return
         NavigationStateHolder.updateTrafficIncidents(incidents)
+        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+        val routeWithDelay = if (route.trafficDelaySeconds != liveDelaySec) {
+            route.copy(trafficDelaySeconds = liveDelaySec).also {
+                NavigationStateHolder.updateRoute(it)
+            }
+        } else {
+            route
+        }
         surfaceRenderer.requestRender()
 
         val firstClosure = incidents.firstOrNull {
             (it.type == TrafficIncidentType.CLOSURE || it.isBlocked) && announcedIncidentIds.add(it.id)
         }
         if (firstClosure != null) {
-            handleClosureReroute(firstClosure, route)
+            handleClosureReroute(firstClosure, routeWithDelay)
             return
+        }
+
+        if (liveDelaySec >= 480) {
+            evaluateCarJamDetour(routeWithDelay, incidents, userClosures, liveDelaySec)
         }
 
         val newWarnings = incidents.filter { announcedIncidentIds.add(it.id) }
@@ -284,12 +314,96 @@ class CarNavigationScreen(
         }
     }
 
+    private suspend fun evaluateCarJamDetour(
+        currentRoute: RouteResult,
+        incidents: List<TrafficIncident>,
+        userClosures: List<TrafficIncident>,
+        liveDelaySec: Int
+    ) {
+        val jamIncidents = incidents.filter { (it.delaySeconds ?: 0) >= 180 }
+        val jamKey = jamIncidents.joinToString("|") { it.id }
+        if (jamIncidents.isEmpty() || jamKey == dismissedJamKey || isRecalculating) return
+        val start = NavigationStateHolder.currentLocation.value ?: currentRoute.geometryPoints.firstOrNull() ?: return
+        val dest = currentRoute.waypoints.lastOrNull() ?: currentRoute.geometryPoints.lastOrNull() ?: return
+        val jamPts = jamIncidents.flatMap { it.effectiveAvoidancePoints() }
+            .distinctBy { "${it.latitude},${it.longitude}" }
+        val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
+        val detour = routingRepository.getAlternativeRouteAvoidingAll(
+            waypoints = listOf(start, dest),
+            blockedPoints = jamPts,
+            mode = TravelMode.CAR,
+            carSpeedPref = carPref,
+            skipDirectAlternatives = true
+        ).getOrNull() ?: return
+        if (!TrafficRepository.isPlausibleClosureDetour(detour.totalDistanceMeters, currentRoute.totalDistanceMeters)) return
+        val detourInc = runCatching { trafficRepository.fetchIncidentsOnRoute(detour, userClosures) }.getOrDefault(emptyList())
+        val detourWithDelay = detour.copy(
+            trafficDelaySeconds = TrafficRepository.computeTotalRouteDelaySeconds(detourInc)
+        )
+        val savedSec = TrafficRepository.evaluateJamDetourSavingSeconds(
+            currentRoute.effectiveDurationSeconds,
+            detourWithDelay.effectiveDurationSeconds
+        ) ?: return
+        val savedMin = (savedSec / 60).coerceAtLeast(1)
+        val roadName = jamIncidents.first().roadId.ifBlank { "Route" }
+        dismissedJamKey = jamKey
+        if (UserSettingsRepository.getInstance(carContext).settings.value.autoAcceptTrafficDetours) {
+            NavigationStateHolder.updateRoute(detourWithDelay)
+            NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(detourWithDelay.steps))
+            surfaceRenderer.updateRoute(detourWithDelay)
+            guidanceEngine.reset()
+            val msg = "Stau auf $roadName. Schnellere Route spart $savedMin Minuten und wurde übernommen."
+            voiceGuidance.speak(msg)
+            CarToast.makeText(carContext, msg, CarToast.LENGTH_LONG).show()
+            invalidate()
+        } else {
+            NavigationStateHolder.proposeJamDetour(
+                com.example.nagivator.domain.model.JamDetourProposal(
+                    route = detourWithDelay,
+                    timeSavedMinutes = savedMin,
+                    reason = "Umfährt Stau auf $roadName (+${liveDelaySec / 60} Min.)"
+                )
+            )
+            voiceGuidance.speak("Stau auf $roadName. Schnellere Route spart $savedMin Minuten.")
+            invalidate()
+        }
+    }
+
+    private fun checkCarUpcomingHazards(currentLoc: LocationPoint, route: RouteResult) {
+        if (!UserSettingsRepository.getInstance(carContext).settings.value.warnRoadHazards) return
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastHazardAnnouncementMs < 25_000L) return
+        val hazards = NavigationStateHolder.roadHazards.value
+        if (hazards.isEmpty() || route.geometryPoints.size < 2) return
+        for (haz in hazards) {
+            if (haz.id in announcedHazardIds) continue
+            val dist = CarNavigationHelper.haversineMeters(
+                currentLoc.latitude, currentLoc.longitude,
+                haz.latitude, haz.longitude
+            )
+            if (dist in 30.0..320.0) {
+                val polyDist = CarNavigationHelper.distanceToPolyline(
+                    LocationPoint(haz.latitude, haz.longitude),
+                    route.geometryPoints
+                ).first
+                if (polyDist <= 60f) {
+                    announcedHazardIds.add(haz.id)
+                    lastHazardAnnouncementMs = nowMs
+                    voiceGuidance.speak(haz.type.spokenWarning)
+                    CarToast.makeText(carContext, haz.label, CarToast.LENGTH_SHORT).show()
+                    break
+                }
+            }
+        }
+    }
+
     private fun onLocationUpdated(loc: LocationPoint) {
         val route = NavigationStateHolder.activeRoute.value ?: return
         val steps = route.steps
         val currentIndex = NavigationStateHolder.currentStepIndex.value
 
         surfaceRenderer.updateLocation(loc)
+        checkCarUpcomingHazards(loc, route)
         if (UserSettingsRepository.getInstance(carContext).settings.value.learnPreferredRoutes) {
             deviationTracker.recordLocation(loc)
         }
@@ -512,12 +626,13 @@ class CarNavigationScreen(
         } else {
             route.totalDistanceMeters.coerceAtLeast(0.0)
         }
-        val remainingSeconds = CarNavigationHelper.estimateRemainingSecondsBySteps(
+        val baseRemainingSeconds = CarNavigationHelper.estimateRemainingSecondsBySteps(
             route = route,
             currentStepIndex = stepIndex,
             currentLoc = currentLoc,
             fallbackRemainingMeters = remainingDistMeters
         )
+        val remainingSeconds = baseRemainingSeconds + route.trafficDelaySeconds.coerceAtLeast(0)
         tripLogger.logEtaTick(
             remainingDistMeters = remainingDistMeters,
             remainingSeconds = remainingSeconds,
@@ -529,8 +644,15 @@ class CarNavigationScreen(
 
         val distObj = CarNavigationHelper.createCarDistance(remainingDistMeters)
         val arrivalTime = DateTimeWithZone.create(etaMillis, TimeZone.getDefault())
+        val delayMin = route.trafficDelayMinutes
+        val etaColor = when {
+            delayMin >= 15 -> CarColor.RED
+            delayMin >= 5 -> CarColor.YELLOW
+            else -> CarColor.DEFAULT
+        }
         val travelEstimate = TravelEstimate.Builder(distObj, arrivalTime)
             .setRemainingTimeSeconds(remainingSeconds.toLong())
+            .setRemainingTimeColor(etaColor)
             .build()
 
         // Live distance to upcoming maneuver
@@ -574,7 +696,8 @@ class CarNavigationScreen(
         // Top Action Strip (3 crisp titled actions: Ton, unified 3-state Karte toggle, Optionen)
         val isSoundEnabled = !NavigationStateHolder.isMuted.value
         val cameraViewMode = surfaceRenderer.getCameraViewMode()
-        val actionStrip = ActionStrip.Builder()
+        val pendingDetour = NavigationStateHolder.pendingJamDetour.value
+        val actionStripBuilder = ActionStrip.Builder()
             .addAction(
                 com.example.nagivator.car.CarToggleActionHelper.buildSoundToggleAction(
                     carContext = carContext,
@@ -587,7 +710,25 @@ class CarNavigationScreen(
                     invalidate()
                 }
             )
-            .addAction(
+        if (pendingDetour != null) {
+            actionStripBuilder.addAction(
+                Action.Builder()
+                    .setTitle("Spart ${pendingDetour.timeSavedMinutes} Min.")
+                    .setFlags(Action.FLAG_PRIMARY)
+                    .setBackgroundColor(CarColor.GREEN)
+                    .setOnClickListener {
+                        NavigationStateHolder.clearJamDetourProposal()
+                        NavigationStateHolder.updateRoute(pendingDetour.route)
+                        NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(pendingDetour.route.steps))
+                        surfaceRenderer.updateRoute(pendingDetour.route)
+                        guidanceEngine.reset()
+                        CarToast.makeText(carContext, "Schnellere Route aktiv", CarToast.LENGTH_SHORT).show()
+                        invalidate()
+                    }
+                    .build()
+            )
+        } else {
+            actionStripBuilder.addAction(
                 com.example.nagivator.car.CarToggleActionHelper.buildMapModeToggleAction(
                     carContext = carContext,
                     viewMode = cameraViewMode,
@@ -597,6 +738,8 @@ class CarNavigationScreen(
                     invalidate()
                 }
             )
+        }
+        val actionStrip = actionStripBuilder
             .addAction(
                 Action.Builder()
                     .setTitle("Optionen")

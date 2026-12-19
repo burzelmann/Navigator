@@ -10,8 +10,11 @@ import com.example.nagivator.data.repository.RoutingRepository
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.GermanManeuverTranslator
+import com.example.nagivator.domain.model.JamDetourProposal
 import com.example.nagivator.domain.model.LaneInfo
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.RoadHazard
+import com.example.nagivator.domain.model.RoadHazardType
 import com.example.nagivator.domain.model.RoadSignal
 import com.example.nagivator.domain.model.RoadSignalType
 import com.example.nagivator.domain.model.RouteResult
@@ -141,6 +144,7 @@ class DebugDriveSimulatorReceiver : BroadcastReceiver() {
                         Log.e(TAG, "TRAFFIC_NDW_FAILED route=null")
                     }
                 }
+                "phase2_demo" -> runPhase2DemoScenario()
                 "stop" -> {
                     RoutingRepository.debugSimulateOfflineSearch = false
                     RoutingRepository.debugSimulateOfflineRouting = false
@@ -150,6 +154,137 @@ class DebugDriveSimulatorReceiver : BroadcastReceiver() {
                 else -> runCityScenario()
             }
         }
+    }
+
+    private suspend fun runPhase2DemoScenario() {
+        val p0 = LocationPoint(51.7375, 6.2920, "Start Kalkar")
+        val p1 = LocationPoint(51.7410, 6.2920, "B 57 Nord")
+        val p2 = LocationPoint(51.7455, 6.2920, "Abzweig Umfahrung")
+        val p3 = LocationPoint(51.7510, 6.2920, "Ziel Kleve")
+
+        val mainSteps = listOf(
+            RouteStep(
+                instruction = GermanManeuverTranslator.translate("depart", "straight", "B 57"),
+                distanceMeters = 390.0,
+                durationSeconds = 30.0,
+                maneuverType = "depart",
+                maneuverModifier = "straight",
+                maneuverLocation = p0,
+                roadName = "B 57"
+            ),
+            RouteStep(
+                instruction = GermanManeuverTranslator.translate("continue", "straight", "B 57"),
+                distanceMeters = 500.0,
+                durationSeconds = 35.0,
+                maneuverType = "continue",
+                maneuverModifier = "straight",
+                maneuverLocation = p1,
+                roadName = "B 57"
+            ),
+            RouteStep(
+                instruction = GermanManeuverTranslator.translate("turn", "right", "Klever Ring"),
+                distanceMeters = 610.0,
+                durationSeconds = 40.0,
+                maneuverType = "turn",
+                maneuverModifier = "right",
+                maneuverLocation = p2,
+                roadName = "Klever Ring"
+            ),
+            RouteStep(
+                instruction = "Sie haben Ihr Ziel erreicht",
+                distanceMeters = 0.0,
+                durationSeconds = 0.0,
+                maneuverType = "arrive",
+                maneuverModifier = "straight",
+                maneuverLocation = p3
+            )
+        )
+
+        val routeWithDelay = RouteResult(
+            waypoints = listOf(p0, p3),
+            geometryPoints = densifyPolyline(listOf(p0, p1, p2, p3), stepMeters = 25.0),
+            totalDistanceMeters = 14800.0,
+            totalDurationSeconds = 960.0,
+            trafficDelaySeconds = 720,
+            mode = TravelMode.CAR,
+            steps = mainSteps
+        )
+
+        val detourMid = LocationPoint(51.7435, 6.2965, "Umfahrung Ost")
+        val detourSteps = listOf(
+            RouteStep(
+                instruction = GermanManeuverTranslator.translate("turn", "slight right", "Umfahrung Ost"),
+                distanceMeters = 750.0,
+                durationSeconds = 45.0,
+                maneuverType = "turn",
+                maneuverModifier = "slight right",
+                maneuverLocation = detourMid,
+                roadName = "Umfahrung Ost"
+            ),
+            RouteStep(
+                instruction = "Sie haben Ihr Ziel erreicht",
+                distanceMeters = 0.0,
+                durationSeconds = 0.0,
+                maneuverType = "arrive",
+                maneuverModifier = "straight",
+                maneuverLocation = p3
+            )
+        )
+        val detourRoute = RouteResult(
+            waypoints = listOf(p0, p3),
+            geometryPoints = densifyPolyline(listOf(p0, detourMid, p3), stepMeters = 25.0),
+            totalDistanceMeters = 15200.0,
+            totalDurationSeconds = 1140.0,
+            trafficDelaySeconds = 0,
+            mode = TravelMode.CAR,
+            steps = detourSteps
+        )
+
+        val hazards = listOf(
+            RoadHazard(
+                id = "demo_rail_1",
+                type = RoadHazardType.LEVEL_CROSSING,
+                label = "Bahnübergang",
+                latitude = 51.73785,
+                longitude = 6.2920,
+                source = "OSM"
+            ),
+            RoadHazard(
+                id = "demo_animal_1",
+                type = RoadHazardType.ANIMAL_CROSSING,
+                label = "Wildwechsel",
+                latitude = 51.73865,
+                longitude = 6.2920,
+                source = "OSM"
+            )
+        )
+
+        NavigationStateHolder.setSimulatedLocationActive(true)
+        NavigationStateHolder.updateLocation(p0.copy(bearing = 0f, speedMps = 13.9f), isSimulated = true)
+        NavigationStateHolder.updateRoadContext(50, emptyList(), hazards)
+        NavigationStateHolder.startNavigation(routeWithDelay)
+        NavigationStateHolder.proposeJamDetour(
+            JamDetourProposal(
+                route = detourRoute,
+                timeSavedMinutes = 9,
+                reason = "Umfährt Stau auf B 57 (+12 Min.)"
+            )
+        )
+
+        // Re-apply once after initial async traffic/road-context fetches settle so screenshots stay deterministic
+        delay(2500L)
+        if (NavigationStateHolder.isNavigating.value && NavigationStateHolder.pendingJamDetour.value != null) {
+            NavigationStateHolder.updateRoute(routeWithDelay)
+            NavigationStateHolder.updateRoadContext(50, emptyList(), hazards)
+            NavigationStateHolder.proposeJamDetour(
+                JamDetourProposal(
+                    route = detourRoute,
+                    timeSavedMinutes = 9,
+                    reason = "Umfährt Stau auf B 57 (+12 Min.)"
+                )
+            )
+        }
+        Log.i(TAG, "PHASE2_DEMO_READY delayMin=${routeWithDelay.trafficDelayMinutes} hazards=${hazards.size} savedMin=9")
     }
 
     private suspend fun runCityScenario() {

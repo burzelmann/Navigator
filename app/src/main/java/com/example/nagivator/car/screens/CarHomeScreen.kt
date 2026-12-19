@@ -56,16 +56,27 @@ class CarHomeScreen(carContext: CarContext) : Screen(carContext), DefaultLifecyc
             NavigationStateHolder.currentLocation.collectLatest { point ->
                 if (point != null) {
                     surfaceRenderer.updateLocation(point)
-                    if (roadFetchJob?.isActive != true) {
+                    if (!NavigationStateHolder.isSimulatedLocationActive && roadFetchJob?.isActive != true) {
                         roadFetchJob = lifecycleScope.launch {
                             val snapshot = roadContextRepository.fetchAround(point.latitude, point.longitude)
                             if (snapshot != null) {
-                                NavigationStateHolder.updateRoadContext(snapshot.speedLimitKmh, snapshot.signals)
+                                NavigationStateHolder.updateRoadContext(
+                                    snapshot.speedLimitKmh,
+                                    snapshot.signals,
+                                    snapshot.hazards
+                                )
                                 surfaceRenderer.requestRender()
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // Re-render car surface immediately when road hazards update
+        lifecycleScope.launch {
+            NavigationStateHolder.roadHazards.collectLatest {
+                surfaceRenderer.requestRender()
             }
         }
 

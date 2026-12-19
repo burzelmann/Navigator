@@ -564,11 +564,34 @@ fun RouteCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = route.formattedDuration,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = route.formattedDuration,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (route.trafficDelayMinutes >= 3) {
+                            val isSevere = route.trafficDelayMinutes >= 15
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSevere) {
+                                    androidx.compose.ui.graphics.Color(0xFFC62828)
+                                } else {
+                                    androidx.compose.ui.graphics.Color(0xFFEF6C00)
+                                }
+                            ) {
+                                Text(
+                                    text = "+${route.trafficDelayMinutes} Min. Stau",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
                     val metaTags = buildList {
                         add("Entfernung: ${route.formattedDistance}")
                         if (route.formattedElevation.isNotBlank()) add(route.formattedElevation)

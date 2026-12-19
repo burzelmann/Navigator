@@ -146,6 +146,18 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         userSettingsRepository.setAvoidFerries(enabled)
     }
 
+    fun setShowTrafficFlowLayer(enabled: Boolean) {
+        userSettingsRepository.setShowTrafficFlowLayer(enabled)
+    }
+
+    fun setAutoAcceptTrafficDetours(enabled: Boolean) {
+        userSettingsRepository.setAutoAcceptTrafficDetours(enabled)
+    }
+
+    fun setWarnRoadHazards(enabled: Boolean) {
+        userSettingsRepository.setWarnRoadHazards(enabled)
+    }
+
     fun deleteUserClosure(id: Long) {
         viewModelScope.launch {
             userClosureRepository.deleteClosure(id)
