@@ -69,6 +69,7 @@ class CarNavigationScreen(
     private val offRouteDetector = com.example.nagivator.domain.OffRouteDetector()
     private var hasArrived = false
     private val announcedIncidentIds = mutableSetOf<String>()
+    private val reroutedClosureLocations = mutableListOf<LocationPoint>()
     private val announcedHazardIds = mutableSetOf<String>()
     private var lastHazardAnnouncementMs: Long = 0L
     private var dismissedJamKey: String? = null
@@ -206,8 +207,13 @@ class CarNavigationScreen(
         }
         surfaceRenderer.requestRender()
 
-        val firstClosure = incidents.firstOrNull {
-            (it.type == TrafficIncidentType.CLOSURE || it.isBlocked) && announcedIncidentIds.add(it.id)
+        val firstClosure = incidents.firstOrNull { inc ->
+            val isBlocking = inc.type == TrafficIncidentType.CLOSURE || inc.isBlocked
+            if (!isBlocking || !announcedIncidentIds.add(inc.id)) return@firstOrNull false
+            val alreadyReroutedNearby = reroutedClosureLocations.any { prev ->
+                CarNavigationHelper.haversineMeters(prev.latitude, prev.longitude, inc.latitude, inc.longitude) <= 400.0
+            }
+            !alreadyReroutedNearby
         }
         if (firstClosure != null) {
             handleClosureReroute(firstClosure, routeWithDelay)
@@ -279,6 +285,7 @@ class CarNavigationScreen(
             ?: return
 
         val alertMsg = "Sperrung auf ${closure.roadId} voraus. Berechne Ausweichroute."
+        reroutedClosureLocations.add(LocationPoint(closure.latitude, closure.longitude))
         deviationTracker.markForcedClosureReroute()
         voiceGuidance.speak(alertMsg)
         CarToast.makeText(carContext, alertMsg, CarToast.LENGTH_LONG).show()
@@ -309,7 +316,7 @@ class CarNavigationScreen(
                     CarToast.makeText(carContext, "Sperrung voraus – keine sinnvolle Umfahrung gefunden", CarToast.LENGTH_LONG).show()
                     return@onSuccess
                 }
-                tripLogger.logEvent("CLOSURE_REROUTE", "road=${closure.roadId} newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()}")
+                tripLogger.logEvent("CLOSURE_REROUTE", "road=${closure.roadId} src=${closure.source} newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()}")
                 NavigationStateHolder.updateRoute(newRoute)
                 NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(newRoute.steps))
                 surfaceRenderer.updateRoute(newRoute)

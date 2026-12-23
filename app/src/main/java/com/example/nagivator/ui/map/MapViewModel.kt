@@ -300,6 +300,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(application)
     private var phoneTrafficJob: Job? = null
     private val announcedPhoneTrafficIds = mutableSetOf<String>()
+    private val reroutedPhoneClosureLocations = mutableListOf<LocationPoint>()
     private val announcedPhoneHazardIds = mutableSetOf<String>()
     private var lastPhoneHazardAnnouncementMs: Long = 0L
     private var dismissedPhoneJamKey: String? = null
@@ -1524,6 +1525,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private fun startPhoneTrafficPolling() {
         phoneTrafficJob?.cancel()
         announcedPhoneTrafficIds.clear()
+        reroutedPhoneClosureLocations.clear()
         announcedPhoneHazardIds.clear()
         dismissedPhoneJamKey = null
         phoneTrafficJob = viewModelScope.launch {
@@ -1548,9 +1550,13 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                             NavigationStateHolder.updateRoute(updatedRoute)
                             _uiState.update { it.copy(activeRoute = updatedRoute) }
                         }
-                        val firstClosure = incidents.firstOrNull {
-                            (it.type == com.example.nagivator.domain.model.TrafficIncidentType.CLOSURE || it.isBlocked) &&
-                                announcedPhoneTrafficIds.add(it.id)
+                        val firstClosure = incidents.firstOrNull { inc ->
+                            val isBlocking = inc.type == com.example.nagivator.domain.model.TrafficIncidentType.CLOSURE || inc.isBlocked
+                            if (!isBlocking || !announcedPhoneTrafficIds.add(inc.id)) return@firstOrNull false
+                            val alreadyReroutedNearby = reroutedPhoneClosureLocations.any { prev ->
+                                CarNavigationHelper.haversineMeters(prev.latitude, prev.longitude, inc.latitude, inc.longitude) <= 400.0
+                            }
+                            !alreadyReroutedNearby
                         }
                         if (firstClosure != null) {
                             handlePhoneClosureReroute(firstClosure, updatedRoute)
@@ -1641,6 +1647,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val start = _uiState.value.currentLocation ?: currentRoute.geometryPoints.firstOrNull() ?: return
         val dest = currentRoute.waypoints.lastOrNull() ?: currentRoute.geometryPoints.lastOrNull() ?: return
         val roadLabel = if (closure.roadId.isNotBlank() && closure.roadId != "Strecke") "auf ${closure.roadId}" else ""
+        reroutedPhoneClosureLocations.add(LocationPoint(closure.latitude, closure.longitude))
         phoneDeviationTracker.markForcedClosureReroute()
         voiceGuidance.setMuted(_uiState.value.isMuted)
         voiceGuidance.speak("Sperrung $roadLabel voraus. Berechne Ausweichroute.".replace("  ", " "))
@@ -1714,6 +1721,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         phoneTrafficJob?.cancel()
         phoneTrafficJob = null
         announcedPhoneTrafficIds.clear()
+        reroutedPhoneClosureLocations.clear()
         announcedPhoneHazardIds.clear()
         dismissedPhoneJamKey = null
         phoneOffRouteDetector.reset()

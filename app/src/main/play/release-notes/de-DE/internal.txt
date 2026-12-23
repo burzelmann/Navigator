@@ -1,4 +1,3 @@
-Fehlerbehebungen in dieser Version:
-• Keine ungewollten Umkehr-Aufforderungen mehr nach Umleitungen um Sperrungen: Bereits passierte Zwischen- und Umleitungspunkte werden bei Neuberechnungen verworfen.
-• Verlässlichere Ankunftszeiten: Einzelne Ausreißer bei Verkehrsmeldungen blähen die Fahrzeit nicht mehr unrealistisch auf.
-• Diagnose-Protokolle: Teilen und Downloads exportieren jetzt alle bis zu 5 gespeicherten Fahrten – zusätzlich einzeln wählbar.
+Verbesserungen bei Baustellen & Sperrungen:
+• Keine Fehlalarme mehr durch gesperrte Seitenstraßen: Eine gesperrte Nebenstraße, die nur an einer Einmündung an deine Hauptstraße stößt, löst keine unnötige Umleitung mehr aus – echte Sperrungen auf deiner Strecke werden weiterhin erkannt.
+• Keine doppelten Sperrungsumleitungen: Dieselbe gesperrte Stelle löst während einer Fahrt nicht mehr mehrfach hintereinander eine neue Umleitung aus.

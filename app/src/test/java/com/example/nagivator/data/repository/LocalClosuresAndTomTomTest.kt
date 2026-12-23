@@ -286,7 +286,7 @@ class LocalClosuresAndTomTomTest {
     }
 
     @Test
-    fun `filterIncidentsOnRoute catches LineString incident via endpoint even when midpoint is off route`() {
+    fun `filterIncidentsOnRoute ignores closed side-street LineString that only touches main road at junction`() {
         val route = RouteResult(
             waypoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
             geometryPoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
@@ -294,10 +294,10 @@ class LocalClosuresAndTomTomTest {
             totalDurationSeconds = 60.0,
             mode = TravelMode.CAR
         )
-        // Midpoint is ~140 m east of route (> 55 m TomTom limit), but start vertex lies directly on route (0 m)
-        val lineIncident = TrafficIncident(
-            id = "tt_line",
-            roadId = "L18",
+        // Side-street closure starts at the junction (0 m), then runs away east (midpoint ~140 m, end ~170 m)
+        val sideStreetClosure = TrafficIncident(
+            id = "tt_side_street",
+            roadId = "Seitenstraße",
             type = TrafficIncidentType.CLOSURE,
             title = "Sperrung",
             latitude = 51.7550,
@@ -311,9 +311,39 @@ class LocalClosuresAndTomTomTest {
             )
         )
 
-        val filtered = TrafficRepository.filterIncidentsOnRoute(listOf(lineIncident), route)
+        val filtered = TrafficRepository.filterIncidentsOnRoute(listOf(sideStreetClosure), route)
+        assertTrue(filtered.isEmpty())
+    }
+
+    @Test
+    fun `filterIncidentsOnRoute catches closed road LineString running along route`() {
+        val route = RouteResult(
+            waypoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
+            geometryPoints = listOf(LocationPoint(51.7500, 6.2600), LocationPoint(51.7600, 6.2600)),
+            totalDistanceMeters = 1_100.0,
+            totalDurationSeconds = 60.0,
+            mode = TravelMode.CAR
+        )
+        // Real road closure running along the active route (e.g. Berk'sche Straße)
+        val onRouteClosure = TrafficIncident(
+            id = "tt_on_route",
+            roadId = "L18",
+            type = TrafficIncidentType.CLOSURE,
+            title = "Vollsperrung",
+            latitude = 51.7550,
+            longitude = 6.2601,
+            isBlocked = true,
+            source = "TomTom",
+            avoidancePoints = listOf(
+                LocationPoint(51.7520, 6.2601),
+                LocationPoint(51.7550, 6.2601),
+                LocationPoint(51.7580, 6.2602)
+            )
+        )
+
+        val filtered = TrafficRepository.filterIncidentsOnRoute(listOf(onRouteClosure), route)
         assertEquals(1, filtered.size)
-        assertEquals("tt_line", filtered.first().id)
+        assertEquals("tt_on_route", filtered.first().id)
     }
 
     @Test

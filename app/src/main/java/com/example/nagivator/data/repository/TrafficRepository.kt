@@ -863,8 +863,9 @@ class TrafficRepository {
          * appearance along the route.
          *
          * Uses tighter distance thresholds for urban/regional open-data feeds (`Verkehr.NRW`,
-         * `NDW (NL)`) — especially `<= 40 m` for closures — so side-street or opposite-ramp
-         * closures never trigger false reroutes.
+         * `NDW (NL)`) — and requires multi-point `LineString` closures to have at least 2 sample
+         * points AND their midpoint on the route — so side-street closures touching a junction
+         * never trigger false reroutes on an open main road.
          */
         fun filterIncidentsOnRoute(
             incidents: List<TrafficIncident>,
@@ -873,19 +874,36 @@ class TrafficRepository {
         ): List<TrafficIncident> {
             if (route.geometryPoints.size < 2 || incidents.isEmpty()) return emptyList()
             return incidents.mapNotNull { incident ->
+                val pts = incident.effectiveAvoidancePoints()
+                if (pts.isEmpty()) return@mapNotNull null
+                val isClosure = incident.type == TrafficIncidentType.CLOSURE || incident.isBlocked
+                val isMultiPointLocalClosure = isClosure &&
+                    pts.size >= 2 &&
+                    incident.source != "Eigene Sperrung" &&
+                    incident.source != "Autobahn"
                 val limit = maxDistanceMeters ?: when {
                     incident.source == "Eigene Sperrung" -> 120f
                     incident.source == "Autobahn" -> 180f
-                    incident.source == "TomTom" -> if (incident.type == TrafficIncidentType.CLOSURE || incident.isBlocked) 55f else 90f
-                    incident.type == TrafficIncidentType.CLOSURE || incident.isBlocked -> 40f
+                    isMultiPointLocalClosure && incident.source == "TomTom" -> 40f
+                    isMultiPointLocalClosure -> 35f
+                    incident.source == "TomTom" -> if (isClosure) 55f else 90f
+                    isClosure -> 40f
                     else -> 80f
                 }
-                val closestMatch = incident.effectiveAvoidancePoints()
-                    .map { pt -> CarNavigationHelper.distanceToPolyline(pt, route.geometryPoints) }
-                    .minByOrNull { it.first }
-                    ?: return@mapNotNull null
-                val (dist, segIdx) = closestMatch
-                if (dist <= limit) segIdx to incident else null
+                val matches = pts.map { pt -> CarNavigationHelper.distanceToPolyline(pt, route.geometryPoints) }
+                if (isMultiPointLocalClosure) {
+                    val onRouteCount = matches.count { it.first <= limit }
+                    val midMatch = matches[pts.size / 2]
+                    if (onRouteCount >= 2 && midMatch.first <= limit) {
+                        midMatch.second to incident
+                    } else {
+                        null
+                    }
+                } else {
+                    val closestMatch = matches.minByOrNull { it.first } ?: return@mapNotNull null
+                    val (dist, segIdx) = closestMatch
+                    if (dist <= limit) segIdx to incident else null
+                }
             }
                 .sortedBy { it.first }
                 .map { it.second }
