@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.RoundaboutRight
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TurnLeft
 import androidx.compose.material.icons.filled.TurnRight
@@ -84,9 +85,11 @@ fun NavigationView(
     mapOrientation: Float,
     bottomPadding: Dp = 0.dp,
     showFuelButton: Boolean = false,
+    showCorridorSearchButton: Boolean = true,
     onToggleMute: () -> Unit,
     onToggleOverviewMode: () -> Unit,
     onOpenFuelStations: () -> Unit = {},
+    onOpenCorridorSearch: () -> Unit = {},
     onReportClosureAhead: () -> Unit = {},
     onOpenTurnList: () -> Unit = {},
     onAcceptJamDetour: () -> Unit = {},
@@ -315,6 +318,20 @@ fun NavigationView(
                     imageVector = Icons.Default.Map,
                     contentDescription = "Routen-Übersicht"
                 )
+            }
+
+            if (showCorridorSearchButton) {
+                FloatingActionButton(
+                    onClick = onOpenCorridorSearch,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Entlang der Route suchen"
+                    )
+                }
             }
 
             if (showFuelButton) {

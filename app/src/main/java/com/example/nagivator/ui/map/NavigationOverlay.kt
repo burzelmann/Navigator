@@ -1,18 +1,24 @@
 package com.example.nagivator.ui.map
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
@@ -23,6 +29,8 @@ import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.TurnLeft
@@ -56,9 +64,11 @@ import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.TravelMode
 
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.domain.model.PoiIconRegistry
+import com.example.nagivator.domain.model.PoiRichDetails
 import com.example.nagivator.domain.model.RouteAvoidanceOptions
 import com.example.nagivator.domain.model.RouteTimeMode
 import com.example.nagivator.domain.model.RouteTimePlan
@@ -71,10 +81,23 @@ import java.util.Locale
 import com.example.nagivator.ui.components.ElevationProfileView
 import com.example.nagivator.ui.components.RouteWeatherStrip
 
+@OptIn(ExperimentalLayoutApi::class)
+internal fun stripDuplicateOpeningHours(description: String, openingHours: String?): String {
+    if (openingHours.isNullOrBlank() || !description.contains(openingHours)) return description
+    return description
+        .replace(" • $openingHours", "")
+        .replace("$openingHours • ", "")
+        .replace(openingHours, "")
+        .trim()
+        .trim('•', ' ')
+}
+
 @Composable
 fun PoiDetailsCard(
     poi: PoiEntity,
     isCalculatingRoute: Boolean,
+    poiDetails: PoiRichDetails? = null,
+    isLoadingDetails: Boolean = false,
     onStartRoute: (TravelMode) -> Unit,
     onStartRoutePlanner: () -> Unit,
     onClose: () -> Unit,
@@ -83,6 +106,7 @@ fun PoiDetailsCard(
     onDeletePoi: ((PoiEntity) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -121,9 +145,10 @@ fun PoiDetailsCard(
                             text = poi.displayTitle,
                             style = MaterialTheme.typography.titleLarge
                         )
-                        if (poi.description.isNotBlank()) {
+                        val displayDescription = stripDuplicateOpeningHours(poi.description, poiDetails?.openingHours)
+                        if (displayDescription.isNotBlank()) {
                             Text(
-                                text = poi.description,
+                                text = displayDescription,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -163,6 +188,109 @@ fun PoiDetailsCard(
                             contentDescription = "Schließen",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            if (isLoadingDetails) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = "Lade Ortsdetails…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (poiDetails != null && poiDetails.hasAnyInfo()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                poiDetails.openingHours?.takeIf { it.isNotBlank() }?.let { hours ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = hours,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                val badges = poiDetails.badges()
+                if (badges.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        badges.forEach { badge ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                if (!poiDetails.phone.isNullOrBlank() || !poiDetails.website.isNullOrBlank()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        poiDetails.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                            AssistChip(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                label = { Text("Anrufen") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Phone,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                        poiDetails.website?.takeIf { it.isNotBlank() }?.let { url ->
+                            AssistChip(
+                                onClick = {
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                label = { Text("Website") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }

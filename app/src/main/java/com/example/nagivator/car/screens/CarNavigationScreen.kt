@@ -7,7 +7,10 @@ import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarIcon
 import androidx.car.app.model.DateTimeWithZone
+import androidx.core.graphics.drawable.IconCompat
+import com.example.nagivator.R
 import androidx.car.app.model.Distance
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.NavigationManager
@@ -716,7 +719,7 @@ class CarNavigationScreen(
                 com.example.nagivator.car.CarToggleActionHelper.buildSoundToggleAction(
                     carContext = carContext,
                     isSoundEnabled = isSoundEnabled,
-                    includeTitle = true
+                    includeTitle = (pendingDetour == null)
                 ) {
                     val nextMuted = !NavigationStateHolder.isMuted.value
                     UserSettingsRepository.getInstance(carContext).setVoiceMuted(nextMuted)
@@ -756,6 +759,11 @@ class CarNavigationScreen(
         val actionStrip = actionStripBuilder
             .addAction(
                 Action.Builder()
+                    .setIcon(
+                        CarIcon.Builder(
+                            IconCompat.createWithResource(carContext, R.drawable.ic_tune)
+                        ).build()
+                    )
                     .setTitle("Optionen")
                     .setOnClickListener {
                         screenManager.push(CarQuickSettingsScreen(carContext, surfaceRenderer))

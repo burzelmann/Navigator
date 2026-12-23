@@ -40,13 +40,17 @@ import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.data.repository.toTrafficIncident
 import com.example.nagivator.domain.ExternalLinkParser
 import com.example.nagivator.domain.ParsedNavigationLink
+import com.example.nagivator.domain.model.CorridorPoiResult
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.PoiRichDetails
+import com.example.nagivator.domain.model.PoiSearchCategory
 import com.example.nagivator.domain.model.RouteAvoidanceOptions
 import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.RouteTimePlan
 import com.example.nagivator.domain.model.TrafficIncidentType
 import com.example.nagivator.domain.model.TravelMode
 import com.example.nagivator.domain.NavigationStateHolder
+import com.example.nagivator.service.NavigationForegroundService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +81,16 @@ data class DownloadEstimate(
 data class MapUiState(
     val currentLocation: LocationPoint? = null,
     val selectedPoi: PoiEntity? = null,
+    val selectedPoiDetails: PoiRichDetails? = null,
+    val isLoadingPoiDetails: Boolean = false,
+    val activeNearbyCategory: PoiSearchCategory? = null,
+    val nearbyCategoryResults: List<CorridorPoiResult> = emptyList(),
+    val isLoadingNearbyCategory: Boolean = false,
+    val nearbyCategoryError: String? = null,
+    val selectedCorridorCategory: PoiSearchCategory? = null,
+    val corridorResults: List<CorridorPoiResult> = emptyList(),
+    val isLoadingCorridor: Boolean = false,
+    val corridorError: String? = null,
     val activeRoute: RouteResult? = null,
     val alternativeRoutes: List<RouteResult> = emptyList(),
     val routeWeather: com.example.nagivator.domain.model.RouteWeatherForecast? = null,
@@ -222,11 +236,16 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NavigationStateHolder.isNavigating.collect { isNavigating ->
                 if (_uiState.value.isNavigating != isNavigating) {
+                    if (!isNavigating) {
+                        phoneTrafficJob?.cancel()
+                        phoneTrafficJob = null
+                        NavigationForegroundService.stop(getApplication())
+                    }
                     val autoRoute = NavigationStateHolder.activeRoute.value
                     _uiState.update {
                         it.copy(
                             isNavigating = isNavigating,
-                            activeRoute = autoRoute ?: it.activeRoute
+                            activeRoute = if (isNavigating) (autoRoute ?: it.activeRoute) else null
                         )
                     }
                 }
@@ -295,6 +314,11 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val trafficRepository = com.example.nagivator.data.repository.TrafficRepository()
     private val routeWeatherRepository = com.example.nagivator.data.repository.RouteWeatherRepository()
     private val fuelPriceRepository = com.example.nagivator.data.repository.FuelPriceRepository()
+    private val poiDetailsRepository = com.example.nagivator.data.repository.PoiDetailsRepository()
+    private val corridorPoiRepository = com.example.nagivator.data.repository.RouteCorridorPoiRepository()
+    private var poiDetailsJob: Job? = null
+    private var nearbyCategoryJob: Job? = null
+    private var corridorSearchJob: Job? = null
     private var routeWeatherJob: Job? = null
     private val voiceGuidance = CarVoiceGuidance.getInstance(application)
     private val touristGuideController = com.example.nagivator.domain.TouristGuideController.getInstance(application)
@@ -474,14 +498,229 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(centerOnLocationTrigger = System.currentTimeMillis()) }
     }
 
-    fun selectPoi(poi: PoiEntity?) {
+    fun selectPoi(poi: PoiEntity?, preloadedDetails: PoiRichDetails? = null) {
+        poiDetailsJob?.cancel()
+        val hasPreloaded = preloadedDetails != null && preloadedDetails.hasAnyInfo()
         _uiState.update {
             it.copy(
                 selectedPoi = poi,
+                selectedPoiDetails = if (hasPreloaded) preloadedDetails else null,
+                isLoadingPoiDetails = poi != null && !hasPreloaded && !userSettingsRepository.settings.value.offlineModeEnabled,
                 activeRoute = null,
                 isNavigating = false,
                 newPoiCandidate = null
             )
+        }
+        if (poi != null && !hasPreloaded && !userSettingsRepository.settings.value.offlineModeEnabled) {
+            poiDetailsJob = viewModelScope.launch {
+                val details = poiDetailsRepository.fetchDetails(
+                    latitude = poi.latitude,
+                    longitude = poi.longitude,
+                    targetName = poi.displayTitle
+                )
+                if (_uiState.value.selectedPoi?.latitude == poi.latitude &&
+                    _uiState.value.selectedPoi?.longitude == poi.longitude
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            selectedPoiDetails = details,
+                            isLoadingPoiDetails = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun searchNearbyCategory(category: PoiSearchCategory, centerLat: Double?, centerLon: Double?) {
+        if (_uiState.value.activeNearbyCategory == category) {
+            clearNearbyCategorySearch()
+            return
+        }
+        val loc = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value
+        val lat = centerLat ?: loc?.latitude
+        val lon = centerLon ?: loc?.longitude
+        if (lat == null || lon == null) {
+            _uiState.update {
+                it.copy(
+                    activeNearbyCategory = category,
+                    nearbyCategoryResults = emptyList(),
+                    isLoadingNearbyCategory = false,
+                    nearbyCategoryError = "Warte auf Standort oder Kartenposition…"
+                )
+            }
+            return
+        }
+        nearbyCategoryJob?.cancel()
+        nearbyCategoryJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    activeNearbyCategory = category,
+                    nearbyCategoryResults = emptyList(),
+                    isLoadingNearbyCategory = true,
+                    nearbyCategoryError = null
+                )
+            }
+            val res = corridorPoiRepository.searchCategoryNearby(
+                centerLat = lat,
+                centerLon = lon,
+                category = category,
+                userSettings = userSettingsRepository.settings.value,
+                fuelPriceRepository = fuelPriceRepository
+            )
+            res.onSuccess { list ->
+                _uiState.update {
+                    it.copy(
+                        nearbyCategoryResults = list,
+                        isLoadingNearbyCategory = false,
+                        nearbyCategoryError = if (list.isEmpty()) "Keine Orte in der Nähe gefunden." else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingNearbyCategory = false,
+                        nearbyCategoryError = err.localizedMessage ?: "Suche fehlgeschlagen."
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearNearbyCategorySearch() {
+        nearbyCategoryJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeNearbyCategory = null,
+                nearbyCategoryResults = emptyList(),
+                isLoadingNearbyCategory = false,
+                nearbyCategoryError = null
+            )
+        }
+    }
+
+    fun searchCorridorCategory(category: PoiSearchCategory) {
+        val route = _uiState.value.activeRoute ?: return
+        corridorSearchJob?.cancel()
+        corridorSearchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedCorridorCategory = category,
+                    corridorResults = emptyList(),
+                    isLoadingCorridor = true,
+                    corridorError = null
+                )
+            }
+            val res = corridorPoiRepository.searchCategoryAlongRoute(
+                route = route,
+                currentLocation = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value,
+                category = category,
+                userSettings = userSettingsRepository.settings.value,
+                fuelPriceRepository = fuelPriceRepository
+            )
+            res.onSuccess { list ->
+                _uiState.update {
+                    it.copy(
+                        corridorResults = list,
+                        isLoadingCorridor = false,
+                        corridorError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingCorridor = false,
+                        corridorError = err.localizedMessage ?: "Suche fehlgeschlagen."
+                    )
+                }
+            }
+        }
+    }
+
+    fun searchCorridorFreeText(query: String) {
+        val route = _uiState.value.activeRoute ?: return
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return
+        corridorSearchJob?.cancel()
+        corridorSearchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedCorridorCategory = null,
+                    corridorResults = emptyList(),
+                    isLoadingCorridor = true,
+                    corridorError = null
+                )
+            }
+            val res = corridorPoiRepository.searchFreeTextAlongRoute(
+                route = route,
+                currentLocation = _uiState.value.currentLocation ?: NavigationStateHolder.currentLocation.value,
+                query = cleaned,
+                routingRepository = routingRepository
+            )
+            res.onSuccess { list ->
+                _uiState.update {
+                    it.copy(
+                        corridorResults = list,
+                        isLoadingCorridor = false,
+                        corridorError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingCorridor = false,
+                        corridorError = err.localizedMessage ?: "Suche fehlgeschlagen."
+                    )
+                }
+            }
+        }
+    }
+
+    fun insertWaypointAlongRoute(poi: CorridorPoiResult) {
+        val activeRoute = _uiState.value.activeRoute ?: return
+        val currentLoc = _uiState.value.currentLocation
+            ?: NavigationStateHolder.currentLocation.value
+            ?: activeRoute.geometryPoints.firstOrNull()
+            ?: return
+        val remaining = CarNavigationHelper.pruneRemainingWaypoints(currentLoc, activeRoute)
+        val stopPoint = LocationPoint(
+            latitude = poi.latitude,
+            longitude = poi.longitude,
+            name = poi.name,
+            address = poi.subtitle
+        )
+        val updatedWaypoints = if (remaining.size >= 2) {
+            listOf(remaining.first(), stopPoint) + remaining.drop(1)
+        } else {
+            listOf(currentLoc, stopPoint)
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCalculatingRoute = true) }
+            val carPref = userSettingsRepository.settings.value.carSpeed
+            val footPref = userSettingsRepository.settings.value.footSpeed
+            val result = routingRepository.getRoute(
+                waypoints = updatedWaypoints,
+                mode = activeRoute.mode,
+                footSpeedPref = footPref,
+                carSpeedPref = carPref
+            )
+            result.onSuccess { newRoute ->
+                NavigationStateHolder.updateRoute(newRoute)
+                phoneGuidanceEngine.reset()
+                _uiState.update {
+                    it.copy(
+                        activeRoute = newRoute,
+                        currentRouteStepIndex = 0,
+                        isCalculatingRoute = false
+                    )
+                }
+                if (!NavigationStateHolder.isCarNavigationActive) {
+                    voiceGuidance.setMuted(_uiState.value.isMuted)
+                    voiceGuidance.speak("Zwischenstopp ${poi.name} hinzugefügt.")
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isCalculatingRoute = false) }
+            }
         }
     }
 
@@ -1427,6 +1666,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         touristGuideController.resetForNewTrip()
                         if (!NavigationStateHolder.isCarNavigationActive) {
                             tripLogger.startTrip("PHONE", finalRoute.totalDistanceMeters, finalRoute.totalDurationSeconds, finalRoute.steps.size)
+                            NavigationForegroundService.start(getApplication())
                         }
                         if (finalRoute.mode == TravelMode.CAR && userSettingsRepository.settings.value.learnPreferredRoutes) {
                             phoneDeviationTracker.startTrip(finalRoute)
@@ -1465,6 +1705,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             touristGuideController.resetForNewTrip()
             if (!NavigationStateHolder.isCarNavigationActive) {
                 tripLogger.startTrip("PHONE", it.totalDistanceMeters, it.totalDurationSeconds, it.steps.size)
+                NavigationForegroundService.start(getApplication())
             }
             recordRouteToHistory(it)
         }
@@ -1738,6 +1979,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         NavigationStateHolder.stopNavigation()
+        NavigationForegroundService.stop(getApplication())
         touristGuideController.resetForNewTrip()
         routeWeatherJob?.cancel()
         if (!NavigationStateHolder.isCarNavigationActive) {

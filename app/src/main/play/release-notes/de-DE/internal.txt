@@ -1,3 +1,4 @@
-Verbesserungen bei Baustellen & Sperrungen:
-• Keine Fehlalarme mehr durch gesperrte Seitenstraßen: Eine gesperrte Nebenstraße, die nur an einer Einmündung an deine Hauptstraße stößt, löst keine unnötige Umleitung mehr aus – echte Sperrungen auf deiner Strecke werden weiterhin erkannt.
-• Keine doppelten Sperrungsumleitungen: Dieselbe gesperrte Stelle löst während einer Fahrt nicht mehr mehrfach hintereinander eine neue Umleitung aus.
+Neu in diesem Update:
+• Navigation im Hintergrund: Route und Ansagen laufen weiter, auch bei ausgeschaltetem Display oder App-Wechsel – steuerbar per Benachrichtigung.
+• Entlang der Route suchen: Auf Smartphone & Android Auto direkt Parkplätze, Supermärkte, Essen, Raststätten, Tankstellen oder Ladesäulen mit Umweg-Anzeige als Stopp einfügen.
+• In der Nähe & Orts-Details: Schnelle Kategorien unter der Suche sowie Öffnungszeiten, Telefon und Website auf der Ortskarte.

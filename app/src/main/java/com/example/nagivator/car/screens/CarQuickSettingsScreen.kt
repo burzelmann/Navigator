@@ -325,21 +325,35 @@ class CarQuickSettingsScreen(
         }
 
         val actionRows = if (NavigationStateHolder.isNavigating.value) {
-            listOf(
-                Row.Builder()
-                    .setTitle("Straße voraus gesperrt")
-                    .addText("Merkt Sperrung 14 Tage & berechnet sofort Umleitung")
-                    .setOnClickListener {
-                        NavigationStateHolder.triggerReportClosureAhead()
-                        CarToast.makeText(
-                            carContext,
-                            "Sperrung gemerkt – Umleitung wird berechnet",
-                            CarToast.LENGTH_SHORT
-                        ).show()
-                        screenManager.pop()
-                    }
-                    .build()
-            )
+            buildList {
+                if (!offlineMode) {
+                    add(
+                        Row.Builder()
+                            .setTitle("Entlang der Route suchen")
+                            .addText("Tanken, Parken, Raststätte, Essen, Supermarkt, E-Laden")
+                            .setBrowsable(true)
+                            .setOnClickListener {
+                                screenManager.push(CarCorridorSearchScreen(carContext, surfaceRenderer))
+                            }
+                            .build()
+                    )
+                }
+                add(
+                    Row.Builder()
+                        .setTitle("Straße voraus gesperrt")
+                        .addText("Merkt Sperrung 14 Tage & berechnet sofort Umleitung")
+                        .setOnClickListener {
+                            NavigationStateHolder.triggerReportClosureAhead()
+                            CarToast.makeText(
+                                carContext,
+                                "Sperrung gemerkt – Umleitung wird berechnet",
+                                CarToast.LENGTH_SHORT
+                            ).show()
+                            screenManager.pop()
+                        }
+                        .build()
+                )
+            }
         } else emptyList()
 
         val limit = maxListItems().coerceAtLeast(6)

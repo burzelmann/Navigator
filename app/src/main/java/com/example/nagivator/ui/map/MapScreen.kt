@@ -17,6 +17,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.DisposableEffect
@@ -67,6 +69,8 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -98,6 +102,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.nagivator.data.local.entity.PoiEntity
 import com.example.nagivator.domain.NavigationStateHolder
 import com.example.nagivator.domain.model.LocationPoint
+import com.example.nagivator.domain.model.PoiSearchCategory
 import com.example.nagivator.ui.components.IconPicker
 
 @Composable
@@ -132,6 +137,7 @@ fun MapScreen(
     var saveRouteTitleInput by remember { mutableStateOf("") }
     var showOfflineManagerDialog by remember { mutableStateOf(false) }
     var showFuelStationsDialog by remember { mutableStateOf(false) }
+    var showCorridorSearchSheet by remember { mutableStateOf(false) }
     var showTurnListSheet by remember { mutableStateOf(false) }
     var showTimePlannerSheet by remember { mutableStateOf(false) }
     var regionNameInput by remember { mutableStateOf("") }
@@ -166,12 +172,14 @@ fun MapScreen(
     }
 
     LaunchedEffect(Unit) {
-        permissionLauncher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        permissionLauncher.launch(perms)
     }
 
     // Keep screen awake during active turn-by-turn navigation
@@ -238,11 +246,15 @@ fun MapScreen(
                 mapOrientation = mapBearing,
                 bottomPadding = bottomPadding,
                 showFuelButton = userSettings.isFuelSearchConfigured && !userSettings.offlineModeEnabled,
+                showCorridorSearchButton = !userSettings.offlineModeEnabled,
                 onToggleMute = { viewModel.toggleMute() },
                 onToggleOverviewMode = { viewModel.toggleOverviewMode() },
                 onOpenFuelStations = {
                     viewModel.loadNearbyFuelStations()
                     showFuelStationsDialog = true
+                },
+                onOpenCorridorSearch = {
+                    showCorridorSearchSheet = true
                 },
                 onReportClosureAhead = { viewModel.reportRoadBlockedAhead() },
                 onOpenTurnList = { showTurnListSheet = true },
@@ -355,6 +367,143 @@ fun MapScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                             )
+                        }
+                    }
+                }
+
+                // "In der Nähe" category chips below search bar
+                if (!isSearchActive && !userSettings.offlineModeEnabled && !uiState.isRoutePlanningMode && uiState.activeRoute == null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PoiSearchCategory.entries.filter { it.nearbyVisible }.forEach { cat ->
+                            val isSelected = uiState.activeNearbyCategory == cat
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    val center = mapController?.visibleBounds()?.let { b ->
+                                        ((b.latitudeNorth + b.latitudeSouth) / 2.0) to
+                                            ((b.longitudeEast + b.longitudeWest) / 2.0)
+                                    }
+                                    viewModel.searchNearbyCategory(cat, center?.first, center?.second)
+                                },
+                                label = { Text(cat.shortLabel) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                    labelColor = MaterialTheme.colorScheme.onSurface,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.activeNearbyCategory != null,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 8.dp,
+                                shadowElevation = 10.dp
+                            ) {
+                                when {
+                                    uiState.isLoadingNearbyCategory -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Text(
+                                                text = "Suche ${uiState.activeNearbyCategory?.label.orEmpty()} in der Nähe…",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    uiState.nearbyCategoryResults.isNotEmpty() -> {
+                                        LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                                            items(uiState.nearbyCategoryResults, key = { it.id }) { item ->
+                                                val distLabel = if (item.distanceMeters >= 1_000.0) {
+                                                    String.format(Locale.GERMANY, "%.1f km", item.distanceMeters / 1_000.0)
+                                                } else {
+                                                    "${item.distanceMeters.toInt()} m"
+                                                }
+                                                ListItem(
+                                                    headlineContent = {
+                                                        Text(item.name, style = MaterialTheme.typography.titleMedium)
+                                                    },
+                                                    supportingContent = {
+                                                        Text(
+                                                            text = listOfNotNull(
+                                                                distLabel,
+                                                                item.subtitle.takeIf { it.isNotBlank() }
+                                                            ).joinToString(" • "),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    },
+                                                    leadingContent = {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Place,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    },
+                                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                                    modifier = Modifier.clickable {
+                                                        viewModel.selectPoi(
+                                                            PoiEntity(
+                                                                title = item.name,
+                                                                description = item.subtitle,
+                                                                latitude = item.latitude,
+                                                                longitude = item.longitude
+                                                            ),
+                                                            preloadedDetails = item.richDetails
+                                                        )
+                                                        viewModel.clearNearbyCategorySearch()
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = uiState.nearbyCategoryError ?: "Keine Orte gefunden.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            IconButton(onClick = { viewModel.clearNearbyCategorySearch() }) {
+                                                Icon(Icons.Default.Clear, contentDescription = "Schließen")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -626,6 +775,8 @@ fun MapScreen(
                 PoiDetailsCard(
                     poi = uiState.selectedPoi!!,
                     isCalculatingRoute = uiState.isCalculatingRoute,
+                    poiDetails = uiState.selectedPoiDetails,
+                    isLoadingDetails = uiState.isLoadingPoiDetails,
                     onStartRoute = { mode ->
                         viewModel.startRouteToPoi(uiState.selectedPoi!!, mode)
                     },
@@ -1084,6 +1235,22 @@ fun MapScreen(
                 },
                 shape = RoundedCornerShape(28.dp),
                 containerColor = MaterialTheme.colorScheme.surface
+            )
+        }
+
+        if (showCorridorSearchSheet && uiState.activeRoute != null) {
+            CorridorSearchSheet(
+                selectedCategory = uiState.selectedCorridorCategory,
+                results = uiState.corridorResults,
+                isLoading = uiState.isLoadingCorridor,
+                errorMessage = uiState.corridorError,
+                onSelectCategory = { viewModel.searchCorridorCategory(it) },
+                onFreeTextSearch = { viewModel.searchCorridorFreeText(it) },
+                onInsertWaypoint = { poi ->
+                    viewModel.insertWaypointAlongRoute(poi)
+                    showCorridorSearchSheet = false
+                },
+                onDismiss = { showCorridorSearchSheet = false }
             )
         }
 
