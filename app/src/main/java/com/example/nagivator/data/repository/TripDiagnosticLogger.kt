@@ -82,13 +82,56 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
         }
     }
 
+    data class TripLogEntry(
+        val fileName: String,
+        val displayLabel: String,
+        val sizeBytes: Long
+    )
+
     fun listLogs(): List<File> {
         val files = logDir.listFiles { f -> f.isFile && f.name.endsWith(".log") } ?: return emptyList()
         return files.sortedByDescending { it.lastModified() }
     }
 
+    fun listLogEntries(): List<TripLogEntry> {
+        return listLogs().map { f ->
+            TripLogEntry(
+                fileName = f.name,
+                displayLabel = formatLogDisplayLabel(f.name),
+                sizeBytes = f.length()
+            )
+        }
+    }
+
+    fun readLogText(fileName: String): String? {
+        val safeName = File(fileName).name
+        val file = File(logDir, safeName)
+        return file.takeIf { it.isFile && it.exists() }?.readText()
+    }
+
     fun readLatestLogText(): String? {
         return listLogs().firstOrNull()?.takeIf { it.exists() }?.readText()
+    }
+
+    fun readAllLogsText(): String? {
+        val files = listLogs().filter { it.exists() }
+        if (files.isEmpty()) return null
+        val pairs = files.map { it.name to it.readText() }
+        return formatCombinedLogs(pairs).takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Exports ALL stored diagnostic log files (up to [MAX_LOG_FILES], newest first) into one
+     * text file in the public Downloads folder (`Downloads/nagivator_trips_YYYYMMDD_HHmmss.txt`)
+     * using MediaStore on API 29+ (no storage permission required).
+     */
+    fun exportAllLogsToDownloads(): Result<String> = runCatching {
+        val text = readAllLogsText()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Kein Protokoll vorhanden")
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "nagivator_trips_$stamp.txt"
+        writeTextToDownloads(fileName, text)
+        fileName
     }
 
     /**
@@ -101,7 +144,11 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
             ?: throw IllegalStateException("Kein Protokoll vorhanden")
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "nagivator_trip_$stamp.txt"
+        writeTextToDownloads(fileName, text)
+        fileName
+    }
 
+    private fun writeTextToDownloads(fileName: String, text: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -120,7 +167,6 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
             downloadsDir.mkdirs()
             File(downloadsDir, fileName).writeText(text, Charsets.UTF_8)
         }
-        fileName
     }
 
     fun deleteAllLogs() {
@@ -145,6 +191,23 @@ class TripDiagnosticLogger private constructor(private val appContext: Context) 
 
     companion object {
         private const val MAX_LOG_FILES = 5
+        private val LOG_FILE_STAMP_REGEX = Regex("""trip_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})\d{2}\.log""")
+
+        fun formatLogDisplayLabel(fileName: String): String {
+            val match = LOG_FILE_STAMP_REGEX.matchEntire(fileName) ?: return fileName
+            val (yyyy, mm, dd, hh, min) = match.destructured
+            return "$dd.$mm.$yyyy $hh:$min"
+        }
+
+        fun formatCombinedLogs(files: List<Pair<String, String>>): String {
+            if (files.isEmpty()) return ""
+            val total = files.size
+            return files.mapIndexed { idx, (fileName, content) ->
+                val label = formatLogDisplayLabel(fileName)
+                val body = content.trimEnd('\n')
+                "=== Fahrt ${idx + 1}/$total — $label ($fileName) ===\n$body"
+            }.joinToString("\n\n") + "\n"
+        }
 
         @Volatile
         private var INSTANCE: TripDiagnosticLogger? = null

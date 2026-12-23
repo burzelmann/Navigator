@@ -454,7 +454,9 @@ class RoutingRepository {
                                 )
                             }.getOrNull() ?: return@async null
                             detourResp.routes.firstOrNull()?.let { r ->
-                                parseOsrmRoute(r, detourWaypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
+                                // Always keep the caller's original waypoints — never leak synthetic bypass points
+                                // ("Ausweichpunkt", "Umleitung 1/2") into RouteResult.waypoints.
+                                parseOsrmRoute(r, waypoints, mode, SpeedPreference.NORMAL, carSpeedPref)
                             }
                         }
                     }.awaitAll().filterNotNull()

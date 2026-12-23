@@ -444,9 +444,8 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             try {
-                // Keep the final destination, update starting point to current live GPS position
-                val updatedWaypoints = currentRoute.waypoints.toMutableList()
-                updatedWaypoints[0] = currentLoc.copy(name = "Mein Standort")
+                // Keep the final destination and still-ahead real intermediates; drop synthetic bypasses
+                val updatedWaypoints = CarNavigationHelper.pruneRemainingWaypoints(currentLoc, currentRoute)
 
                 val mode = _uiState.value.travelMode
                 val footPref = userSettingsRepository.settings.value.footSpeed
@@ -1136,7 +1135,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         } ?: emptyList()
 
         NavigationStateHolder.updateTrafficIncidents(incidents)
-        val totalDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+        val totalDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(
+            incidents = incidents,
+            routeBaseDurationSeconds = primary.totalDurationSeconds
+        )
         val primaryWithDelay = primary.copy(trafficDelaySeconds = totalDelaySec)
         val routesWithDelay = listOf(primaryWithDelay) + routes.drop(1)
 
@@ -1168,7 +1170,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                         val detourIncidents = withTimeoutOrNull(3_000L) {
                             runCatching { trafficRepository.fetchIncidentsOnRoute(jamDetour, userClosures) }.getOrNull()
                         } ?: emptyList()
-                        val detourDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(detourIncidents)
+                        val detourDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(
+                            incidents = detourIncidents,
+                            routeBaseDurationSeconds = jamDetour.totalDurationSeconds
+                        )
                         val detourWithDelay = jamDetour.copy(trafficDelaySeconds = detourDelaySec)
                         val savedSec = TrafficRepository.evaluateJamDetourSavingSeconds(
                             primaryWithDelay.effectiveDurationSeconds,
@@ -1534,7 +1539,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                     if (incidents != null) {
                         NavigationStateHolder.updateTrafficIncidents(incidents)
-                        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+                        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(
+                            incidents = incidents,
+                            routeBaseDurationSeconds = route.totalDurationSeconds
+                        )
                         val updatedRoute = route.copy(trafficDelaySeconds = liveDelaySec)
                         if (updatedRoute.trafficDelaySeconds != route.trafficDelaySeconds) {
                             NavigationStateHolder.updateRoute(updatedRoute)
@@ -1568,7 +1576,10 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                                             trafficRepository.fetchIncidentsOnRoute(detour, userClosures)
                                         }.getOrDefault(emptyList())
                                         val detourWithDelay = detour.copy(
-                                            trafficDelaySeconds = TrafficRepository.computeTotalRouteDelaySeconds(detourInc)
+                                            trafficDelaySeconds = TrafficRepository.computeTotalRouteDelaySeconds(
+                                                incidents = detourInc,
+                                                routeBaseDurationSeconds = detour.totalDurationSeconds
+                                            )
                                         )
                                         val savedSec = TrafficRepository.evaluateJamDetourSavingSeconds(
                                             updatedRoute.effectiveDurationSeconds,
@@ -1634,11 +1645,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         voiceGuidance.setMuted(_uiState.value.isMuted)
         voiceGuidance.speak("Sperrung $roadLabel voraus. Berechne Ausweichroute.".replace("  ", " "))
 
-        val remainingWaypoints = if (currentRoute.waypoints.size >= 2) {
-            listOf(start) + currentRoute.waypoints.drop(1)
-        } else {
-            listOf(start, dest)
-        }
+        val remainingWaypoints = CarNavigationHelper.pruneRemainingWaypoints(start, currentRoute)
         val carPref = userSettingsRepository.settings.value.carSpeed
         val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
             .map { LocationPoint(it.latitude, it.longitude) }

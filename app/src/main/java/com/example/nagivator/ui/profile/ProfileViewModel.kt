@@ -37,7 +37,9 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     val userClosures: StateFlow<List<UserRoadClosureEntity>> = userClosureRepository.observeActiveClosures()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val speedProfile: StateFlow<LearnedSpeedProfile> = speedProfileRepository.profile
-    private val _tripLogCount = MutableStateFlow(tripLogger.listLogs().size)
+    private val _tripLogs = MutableStateFlow(tripLogger.listLogEntries())
+    val tripLogs: StateFlow<List<TripDiagnosticLogger.TripLogEntry>> = _tripLogs.asStateFlow()
+    private val _tripLogCount = MutableStateFlow(_tripLogs.value.size)
     val tripLogCount: StateFlow<Int> = _tripLogCount.asStateFlow()
 
     init {
@@ -171,15 +173,24 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshTripLogCount() {
-        _tripLogCount.value = tripLogger.listLogs().size
+        val entries = tripLogger.listLogEntries()
+        _tripLogs.value = entries
+        _tripLogCount.value = entries.size
     }
 
     fun readLatestTripLog(): String? = tripLogger.readLatestLogText()
 
+    fun readAllTripLogs(): String? = tripLogger.readAllLogsText()
+
+    fun readTripLog(fileName: String): String? = tripLogger.readLogText(fileName)
+
     fun exportLatestTripLogToDownloads(): Result<String> = tripLogger.exportLatestLogToDownloads()
+
+    fun exportAllTripLogsToDownloads(): Result<String> = tripLogger.exportAllLogsToDownloads()
 
     fun deleteAllTripLogs() {
         tripLogger.deleteAllLogs()
+        _tripLogs.value = emptyList()
         _tripLogCount.value = 0
     }
 

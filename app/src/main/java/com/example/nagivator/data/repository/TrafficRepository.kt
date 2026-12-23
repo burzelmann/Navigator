@@ -920,33 +920,55 @@ class TrafficRepository {
         }
 
         /**
-         * Sums live traffic delays along a route while spatially clustering nearby reports
-         * (within 800 m) to prevent double-counting when multiple providers report the same jam.
+         * Sums live traffic delays along a route while:
+         * - spatially clustering nearby reports (within 800 m) to prevent double-counting,
+         * - capping individual incidents (`maxPerIncidentSeconds`, default 45 min; `ROADWORK` outliers at 30 min),
+         * - capping total delay relative to [routeBaseDurationSeconds] (when supplied) so faulty or
+         *   opposite-direction feeds can never inflate a short commute to absurd ETAs.
          */
         fun computeTotalRouteDelaySeconds(
             incidents: List<TrafficIncident>,
-            maxCapSeconds: Int = 7_200
+            maxCapSeconds: Int = 7_200,
+            maxPerIncidentSeconds: Int = 2_700,
+            routeBaseDurationSeconds: Double? = null
         ): Int {
             val delayIncidents = incidents.filter {
                 it.type != TrafficIncidentType.CLOSURE && (it.delaySeconds ?: 0) > 0
             }
             if (delayIncidents.isEmpty()) return 0
 
-            val clusters = mutableListOf<TrafficIncident>()
+            fun cappedDelay(inc: TrafficIncident): Int {
+                val raw = (inc.delaySeconds ?: 0).coerceAtLeast(0)
+                val isExplicitJam = inc.title.contains("stau", ignoreCase = true)
+                val perLimit = if (inc.type == TrafficIncidentType.ROADWORK && !isExplicitJam) {
+                    minOf(maxPerIncidentSeconds, 1_800)
+                } else {
+                    maxPerIncidentSeconds
+                }
+                return raw.coerceAtMost(perLimit)
+            }
+
+            val clusters = mutableListOf<Pair<TrafficIncident, Int>>()
             for (inc in delayIncidents) {
-                val existingIdx = clusters.indexOfFirst { other ->
+                val incDelay = cappedDelay(inc)
+                val existingIdx = clusters.indexOfFirst { (other, _) ->
                     CarNavigationHelper.haversineMeters(
                         other.latitude, other.longitude,
                         inc.latitude, inc.longitude
                     ) <= 800.0
                 }
                 if (existingIdx < 0) {
-                    clusters.add(inc)
-                } else if ((inc.delaySeconds ?: 0) > (clusters[existingIdx].delaySeconds ?: 0)) {
-                    clusters[existingIdx] = inc
+                    clusters.add(inc to incDelay)
+                } else if (incDelay > clusters[existingIdx].second) {
+                    clusters[existingIdx] = inc to incDelay
                 }
             }
-            return clusters.sumOf { (it.delaySeconds ?: 0).coerceAtLeast(0) }.coerceAtMost(maxCapSeconds)
+            val effectiveCap = if (routeBaseDurationSeconds != null && routeBaseDurationSeconds > 0.0) {
+                minOf(maxCapSeconds, maxOf(1_800, (routeBaseDurationSeconds * 1.5).toInt()))
+            } else {
+                maxCapSeconds
+            }
+            return clusters.sumOf { it.second }.coerceAtMost(effectiveCap)
         }
 
         /**

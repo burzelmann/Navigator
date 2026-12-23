@@ -67,6 +67,7 @@ fun ProfileScreen(
     val learnedRoutes by viewModel.learnedRoutes.collectAsState()
     val userClosures by viewModel.userClosures.collectAsState()
     val speedProfile by viewModel.speedProfile.collectAsState()
+    val tripLogs by viewModel.tripLogs.collectAsState()
     val tripLogCount by viewModel.tripLogCount.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -220,10 +221,12 @@ fun ProfileScreen(
 
             SettingsCategory.DIAGNOSTICS -> DiagnosticsSettingsScreen(
                 settings = settings,
+                tripLogs = tripLogs,
                 tripLogCount = tripLogCount,
                 onSetTripDiagnosticLogEnabled = viewModel::setTripDiagnosticLogEnabled,
-                onReadLatestTripLog = viewModel::readLatestTripLog,
-                onExportLatestTripLogToDownloads = viewModel::exportLatestTripLogToDownloads,
+                onReadAllTripLogs = viewModel::readAllTripLogs,
+                onReadTripLog = viewModel::readTripLog,
+                onExportAllTripLogsToDownloads = viewModel::exportAllTripLogsToDownloads,
                 onDeleteAllTripLogs = viewModel::deleteAllTripLogs,
                 onBack = { activeCategory = null }
             )

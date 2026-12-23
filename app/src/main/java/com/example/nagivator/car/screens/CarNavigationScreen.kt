@@ -184,7 +184,19 @@ class CarNavigationScreen(
             trafficRepository.fetchIncidentsOnRoute(route, userClosures)
         }.getOrNull() ?: return
         NavigationStateHolder.updateTrafficIncidents(incidents)
-        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(incidents)
+        val liveDelaySec = TrafficRepository.computeTotalRouteDelaySeconds(
+            incidents = incidents,
+            routeBaseDurationSeconds = route.totalDurationSeconds
+        )
+        if (kotlin.math.abs(liveDelaySec - route.trafficDelaySeconds) >= 120) {
+            val topInc = incidents.firstOrNull()?.let {
+                "${it.source}:${it.roadId}:${it.title}(${(it.delaySeconds ?: 0) / 60}m)"
+            } ?: "none"
+            tripLogger.logEvent(
+                "TRAFFIC_DELAY",
+                "delayMin=${liveDelaySec / 60} count=${incidents.size} top=$topInc"
+            )
+        }
         val routeWithDelay = if (route.trafficDelaySeconds != liveDelaySec) {
             route.copy(trafficDelaySeconds = liveDelaySec).also {
                 NavigationStateHolder.updateRoute(it)
@@ -273,11 +285,7 @@ class CarNavigationScreen(
 
         if (isRecalculating) return
         isRecalculating = true
-        val remainingWaypoints = if (currentRoute.waypoints.size >= 2) {
-            listOf(start) + currentRoute.waypoints.drop(1)
-        } else {
-            listOf(start, dest)
-        }
+        val remainingWaypoints = CarNavigationHelper.pruneRemainingWaypoints(start, currentRoute)
         try {
             val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
             val activeUserClosurePoints = userClosureRepository.getActiveClosuresOnce()
@@ -537,8 +545,7 @@ class CarNavigationScreen(
 
         lifecycleScope.launch {
             try {
-                val updatedWaypoints = currentRoute.waypoints.toMutableList()
-                updatedWaypoints[0] = currentLoc.copy(name = "Mein Standort")
+                val updatedWaypoints = CarNavigationHelper.pruneRemainingWaypoints(currentLoc, currentRoute)
                 val carPref = UserSettingsRepository.getInstance(carContext).settings.value.carSpeed
 
                 val result = routingRepository.getRoute(
@@ -557,7 +564,7 @@ class CarNavigationScreen(
                     }
                     tripLogger.logEvent(
                         "OFF_ROUTE_REROUTE",
-                        "newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()} steps=${newRoute.steps.size}"
+                        "newKm=${"%.1f".format(newRoute.totalDistanceMeters / 1000.0)} newMin=${(newRoute.totalDurationSeconds / 60.0).toInt()} steps=${newRoute.steps.size} wp=${updatedWaypoints.size}"
                     )
                     NavigationStateHolder.updateRoute(newRoute)
                     NavigationStateHolder.updateStepIndex(CarNavigationHelper.initialStepIndex(newRoute.steps))

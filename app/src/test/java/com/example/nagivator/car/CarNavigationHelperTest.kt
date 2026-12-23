@@ -181,5 +181,49 @@ class CarNavigationHelperTest {
         // Regular turn within 220m zooms to at least 17 even at rural speed (60 km/h)
         assertEquals(17, CarNavigationHelper.targetZoomForNavigation(16.6f, 16, "turn", 180.0))
     }
+
+    @Test
+    fun pruneRemainingWaypoints_dropsSyntheticBypassesAndPassedIntermediates() {
+        val start = LocationPoint(51.7732, 6.2923, "Kalkar")
+        val bypass1 = LocationPoint(51.7500, 6.3200, "Umleitung 1")
+        val bypass2 = LocationPoint(51.7450, 6.3250, "Umleitung 2")
+        val synth = LocationPoint(51.7400, 6.3100, "Ausweichpunkt")
+        val passedStop = LocationPoint(51.7200, 6.2600, "Tankstelle Passed")
+        val aheadStop = LocationPoint(51.6700, 6.2200, "Bäcker Ahead")
+        val dest = LocationPoint(51.6195, 6.1990, "Weeze")
+
+        val route = RouteResult(
+            waypoints = listOf(start, bypass1, bypass2, synth, passedStop, aheadStop, dest),
+            geometryPoints = listOf(start, passedStop, LocationPoint(51.7000, 6.2400), aheadStop, dest),
+            totalDistanceMeters = 25_000.0,
+            totalDurationSeconds = 1_500.0,
+            mode = com.example.nagivator.domain.model.TravelMode.CAR
+        )
+        val currentLoc = LocationPoint(51.6950, 6.2380)
+
+        val pruned = CarNavigationHelper.pruneRemainingWaypoints(currentLoc, route)
+        assertEquals(3, pruned.size)
+        assertEquals("Mein Standort", pruned[0].name)
+        assertEquals("Bäcker Ahead", pruned[1].name)
+        assertEquals("Weeze", pruned[2].name)
+    }
+
+    @Test
+    fun pruneRemainingWaypoints_dropsIntermediateWithin250m() {
+        val start = LocationPoint(51.7732, 6.2923, "Start")
+        val nearStop = LocationPoint(51.7008, 6.2400, "Zwischenstopp")
+        val dest = LocationPoint(51.6195, 6.1990, "Ziel")
+        val route = RouteResult(
+            waypoints = listOf(start, nearStop, dest),
+            geometryPoints = listOf(start, nearStop, dest),
+            totalDistanceMeters = 20_000.0,
+            totalDurationSeconds = 1_200.0,
+            mode = com.example.nagivator.domain.model.TravelMode.CAR
+        )
+        // ~90 m away from nearStop
+        val pruned = CarNavigationHelper.pruneRemainingWaypoints(LocationPoint(51.7000, 6.2400), route)
+        assertEquals(2, pruned.size)
+        assertEquals("Ziel", pruned[1].name)
+    }
 }
 

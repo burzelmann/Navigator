@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -763,10 +764,12 @@ fun FuelSettingsScreen(
 @Composable
 fun DiagnosticsSettingsScreen(
     settings: UserSettings,
+    tripLogs: List<com.example.nagivator.data.repository.TripDiagnosticLogger.TripLogEntry>,
     tripLogCount: Int,
     onSetTripDiagnosticLogEnabled: (Boolean) -> Unit,
-    onReadLatestTripLog: () -> String?,
-    onExportLatestTripLogToDownloads: () -> Result<String>,
+    onReadAllTripLogs: () -> String?,
+    onReadTripLog: (String) -> String?,
+    onExportAllTripLogsToDownloads: () -> Result<String>,
     onDeleteAllTripLogs: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -805,28 +808,32 @@ fun DiagnosticsSettingsScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            val text = onReadLatestTripLog()
+                            val text = onReadAllTripLogs()
                             if (text.isNullOrBlank()) {
                                 Toast.makeText(context, "Kein Protokoll gefunden", Toast.LENGTH_SHORT).show()
                             } else {
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Nagivator Fahrten-Diagnose-Log")
+                                    putExtra(
+                                        Intent.EXTRA_SUBJECT,
+                                        if (tripLogCount > 1) "Nagivator Fahrten-Diagnose-Logs ($tripLogCount Fahrten)" else "Nagivator Fahrten-Diagnose-Log"
+                                    )
                                     putExtra(Intent.EXTRA_TEXT, text)
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Protokoll teilen"))
+                                context.startActivity(Intent.createChooser(shareIntent, "Protokolle teilen"))
                             }
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Teilen")
+                        Text(if (tripLogCount > 1) "Alle teilen" else "Teilen", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
-                            onExportLatestTripLogToDownloads()
+                            onExportAllTripLogsToDownloads()
                                 .onSuccess { fileName ->
-                                    Toast.makeText(context, "In Downloads gespeichert: $fileName", Toast.LENGTH_LONG).show()
+                                    val countLabel = if (tripLogCount == 1) "1 Fahrt" else "$tripLogCount Fahrten"
+                                    Toast.makeText(context, "$countLabel gespeichert: $fileName", Toast.LENGTH_LONG).show()
                                 }
                                 .onFailure { err ->
                                     Toast.makeText(context, err.localizedMessage ?: "Export fehlgeschlagen", Toast.LENGTH_SHORT).show()
@@ -835,7 +842,7 @@ fun DiagnosticsSettingsScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Downloads")
+                        Text("Downloads", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
@@ -845,7 +852,56 @@ fun DiagnosticsSettingsScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Löschen")
+                        Text("Löschen", maxLines = 1)
+                    }
+                }
+
+                if (tripLogs.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    tripLogs.forEach { entry ->
+                        val sizeKb = ((entry.sizeBytes + 512L) / 1024L).coerceAtLeast(1L)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Fahrt ${entry.displayLabel}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "$sizeKb KB • ${entry.fileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val text = onReadTripLog(entry.fileName)
+                                    if (text.isNullOrBlank()) {
+                                        Toast.makeText(context, "Protokoll nicht lesbar", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "Nagivator Fahrt ${entry.displayLabel}")
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Fahrt teilen"))
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Fahrt teilen",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             }

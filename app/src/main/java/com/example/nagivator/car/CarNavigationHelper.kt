@@ -363,5 +363,99 @@ object CarNavigationHelper {
             longitude = currentLocation.longitude + dLonDeg
         )
     }
+
+    private val SYNTHETIC_BYPASS_WAYPOINT_NAMES = setOf(
+        "Ausweichpunkt",
+        "Umleitung 1",
+        "Umleitung 2",
+        "Bevorzugter Korridor",
+        "Bevorzugter Korridor 2"
+    )
+
+    /**
+     * Builds the remaining waypoints for a reroute starting from [currentLoc]:
+     * - Replaces the start with [currentLoc] (`"Mein Standort"`).
+     * - Drops synthetic detour/corridor via-points so reroutes never force U-turns back to old bypasses.
+     * - Drops real intermediate waypoints that are already reached (`<= 250 m`) or behind [currentLoc]
+     *   along [route]'s geometry polyline.
+     * - Always preserves the final destination.
+     */
+    fun pruneRemainingWaypoints(
+        currentLoc: LocationPoint,
+        route: RouteResult
+    ): List<LocationPoint> {
+        val start = currentLoc.copy(name = "Mein Standort")
+        if (route.waypoints.size < 2) {
+            val dest = route.waypoints.lastOrNull() ?: route.geometryPoints.lastOrNull() ?: return listOf(start)
+            return listOf(start, dest)
+        }
+        val dest = route.waypoints.last()
+        val hasPolyline = route.geometryPoints.size >= 2
+        val currentProgress = if (hasPolyline) {
+            progressOnPolyline(currentLoc, route.geometryPoints)
+        } else {
+            -1.0
+        }
+
+        val keptIntermediates = route.waypoints.subList(1, route.waypoints.lastIndex).filter { wp ->
+            if (wp.name.trim() in SYNTHETIC_BYPASS_WAYPOINT_NAMES) {
+                return@filter false
+            }
+            val distToCurrent = haversineMeters(
+                currentLoc.latitude, currentLoc.longitude,
+                wp.latitude, wp.longitude
+            )
+            if (distToCurrent <= 250.0) {
+                return@filter false
+            }
+            if (hasPolyline) {
+                val wpProgress = progressOnPolyline(wp, route.geometryPoints)
+                if (wpProgress <= currentProgress) {
+                    return@filter false
+                }
+            }
+            true
+        }
+
+        return buildList {
+            add(start)
+            addAll(keptIntermediates)
+            add(dest)
+        }
+    }
+
+    /**
+     * Returns continuous progress (`segmentIndex + t`, where `t in 0.0..1.0`) of the closest
+     * projection of [loc] onto [geometryPoints]. Accurately distinguishes points at the start
+     * vs. end of the same segment (avoiding vertex-boundary ties).
+     */
+    private fun progressOnPolyline(
+        loc: LocationPoint,
+        geometryPoints: List<LocationPoint>
+    ): Double {
+        if (geometryPoints.size < 2) return 0.0
+        val cosLat = cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.01)
+        var minDist = Float.MAX_VALUE
+        var bestProgress = 0.0
+
+        for (i in 0 until geometryPoints.size - 1) {
+            val a = geometryPoints[i]
+            val b = geometryPoints[i + 1]
+            val bx = (b.longitude - a.longitude) * cosLat
+            val by = b.latitude - a.latitude
+            val px = (loc.longitude - a.longitude) * cosLat
+            val py = loc.latitude - a.latitude
+            val lenSq = bx * bx + by * by
+            val t = if (lenSq > 0.0) ((px * bx + py * by) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val projLat = a.latitude + t * by
+            val projLon = a.longitude + t * (b.longitude - a.longitude)
+            val dist = haversineMeters(loc.latitude, loc.longitude, projLat, projLon).toFloat()
+            if (dist < minDist) {
+                minDist = dist
+                bestProgress = i + t
+            }
+        }
+        return bestProgress
+    }
 }
 

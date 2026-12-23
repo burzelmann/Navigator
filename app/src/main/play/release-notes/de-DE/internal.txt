@@ -1,4 +1,4 @@
-Neu in dieser Version:
-• Farbige Verkehrsanzeige: Mit hinterlegtem TomTom-Schlüssel zeigt die Karte freien, zähen und stockenden Verkehr farbig an.
-• Stau-Ankunftszeit & Umfahrung: Staus werden in die Ankunftszeit eingerechnet. Spart eine Umfahrung mind. 5 Min., lässt sie sich per Tipp übernehmen.
-• Gefahrenstellen: Warnt vor Bahnübergängen, Wildwechsel, scharfen Kurven und Schulzonen – bewusst ohne Blitzer.
+Fehlerbehebungen in dieser Version:
+• Keine ungewollten Umkehr-Aufforderungen mehr nach Umleitungen um Sperrungen: Bereits passierte Zwischen- und Umleitungspunkte werden bei Neuberechnungen verworfen.
+• Verlässlichere Ankunftszeiten: Einzelne Ausreißer bei Verkehrsmeldungen blähen die Fahrzeit nicht mehr unrealistisch auf.
+• Diagnose-Protokolle: Teilen und Downloads exportieren jetzt alle bis zu 5 gespeicherten Fahrten – zusätzlich einzeln wählbar.
