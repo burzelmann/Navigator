@@ -27,6 +27,48 @@ enum class RelativeSide(val spokenPrefix: String, val shortLabel: String) {
     BEHIND("", "")
 }
 
+enum class SightVisibilityClass(
+    val maxVisibleDistanceMeters: Double,
+    val estimatedHeightMeters: Double,
+    val scoreBonus: Double
+) {
+    MAJOR_TALL_LANDMARK(
+        maxVisibleDistanceMeters = 4_500.0,
+        estimatedHeightMeters = 35.0,
+        scoreBonus = 18.0
+    ),
+    MEDIUM_LANDMARK(
+        maxVisibleDistanceMeters = 2_000.0,
+        estimatedHeightMeters = 16.0,
+        scoreBonus = 10.0
+    ),
+    FLAT_LANDSCAPE(
+        maxVisibleDistanceMeters = 2_200.0,
+        estimatedHeightMeters = 3.0,
+        scoreBonus = 8.0
+    ),
+    NOT_VISIBLE(
+        maxVisibleDistanceMeters = 0.0,
+        estimatedHeightMeters = 0.0,
+        scoreBonus = 0.0
+    )
+}
+
+data class RankedSightCandidate(
+    val sight: RawWikiSight,
+    val side: RelativeSide,
+    val visibilityClass: SightVisibilityClass,
+    val distanceMeters: Double,
+    val relativeAngleDeg: Double,
+    val baseScore: Double
+)
+
+data class LineOfSightResult(
+    val isVisible: Boolean,
+    val minClearanceMeters: Double,
+    val targetElevationAdvantageMeters: Double
+)
+
 data class RawWikiSight(
     val pageId: Long,
     val title: String,
@@ -70,6 +112,11 @@ private data class WikiQueryV2(
 @Serializable
 private data class WikiResponseV2(
     val query: WikiQueryV2? = null
+)
+
+@Serializable
+private data class OpenMeteoElevationResponse(
+    val elevation: List<Double> = emptyList()
 )
 
 /**
@@ -117,53 +164,146 @@ object TouristGuideHelper {
         "gewerbegebiet",
         "industriegebiet",
         "sendemast",
-        "umspannwerk"
+        "umspannwerk",
+        "höhle",
+        "stollen",
+        "bergwerk",
+        "ausgrabung",
+        "bodendenkmal",
+        "gräberfeld",
+        "hügelgrab",
+        "stolperstein",
+        "gedenktafel",
+        "wegekreuz",
+        "bildstock",
+        "friedhof",
+        "quelle",
+        "brunnen",
+        "archiv",
+        "bibliothek",
+        "theater",
+        "kino",
+        "galerie",
+        "verein",
+        "verband",
+        "unternehmen",
+        "firma",
+        "behörde",
+        "amtsgericht",
+        "schlacht",
+        "gefecht"
     )
 
-    private val SIGHT_BONUS_KEYWORDS = listOf(
+    private val MAJOR_TALL_KEYWORDS = listOf(
         "schloss",
         "burg",
         "festung",
-        "ruine",
+        "burgruine",
+        "wasserburg",
+        "zitadelle",
         "dom",
         "kathedrale",
+        "münster",
+        "basilika",
         "kloster",
         "abtei",
-        "basilika",
-        "museum",
-        "denkmal",
-        "monument",
+        "wallfahrtskirche",
         "turm",
+        "fernsehturm",
+        "funkturm",
+        "aussichtsturm",
+        "wasserturm",
+        "leuchtturm",
         "brücke",
+        "talbrücke",
         "viadukt",
+        "aquädukt",
+        "schiffshebewerk",
         "talsperre",
-        "stausee",
-        "see",
-        "insel",
         "berg",
+        "gipfel",
         "gebirge",
         "vulkan",
-        "naturpark",
-        "nationalpark",
-        "unesco",
-        "weltkulturerbe",
+        "felsen",
+        "klippe",
+        "halde",
+        "förderturm",
+        "kraftwerk",
+        "kühlturm",
+        "windpark",
+        "gasometer",
+        "stadion",
+        "arena",
+        "denkmal",
+        "monument",
+        "palast",
+        "residenz",
+        "palais"
+    )
+
+    private val MEDIUM_LANDMARK_KEYWORDS = listOf(
+        "kirche",
+        "kapelle",
+        "windmühle",
+        "mühle",
+        "rathaus",
         "altstadt",
-        "historisch",
+        "stadtmauer",
+        "stadttor",
+        "speicher",
+        "zeche",
+        "gutshof",
+        "herrenhaus",
+        "ruine",
+        "therme",
+        "unesco",
+        "weltkulturerbe"
+    )
+
+    private val FLAT_LANDSCAPE_KEYWORDS = listOf(
+        "see",
+        "stausee",
+        "fluss",
+        "kanal",
+        "insel",
+        "halbinsel",
+        "wasserfall",
+        "schlucht",
         "park",
         "garten",
         "freizeitpark",
         "zoo",
-        "palast",
-        "residenz",
-        "therme",
-        "wasserfall",
-        "schlucht",
-        "höhle",
-        "zeche",
-        "schiffshebewerk",
-        "palais",
-        "wasserburg"
+        "tierpark",
+        "hafen",
+        "schleuse",
+        "nationalpark",
+        "naturpark"
     )
+
+    fun classifyVisibility(sight: RawWikiSight): SightVisibilityClass {
+        val metaText = "${sight.title} ${sight.description}".lowercase(Locale.GERMANY)
+        if (EXCLUDED_KEYWORDS.any { metaText.contains(it) }) {
+            return SightVisibilityClass.NOT_VISIBLE
+        }
+
+        val searchText = if (sight.description.isBlank() && sight.extract.isNotBlank()) {
+            val firstSentence = Regex("(?<=[.!?])\\s+").split(sight.extract.trim()).firstOrNull().orEmpty()
+            "${sight.title} $firstSentence".lowercase(Locale.GERMANY)
+        } else {
+            metaText
+        }
+
+        if (EXCLUDED_KEYWORDS.any { searchText.contains(it) }) {
+            return SightVisibilityClass.NOT_VISIBLE
+        }
+
+        return when {
+            MAJOR_TALL_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.MAJOR_TALL_LANDMARK
+            MEDIUM_LANDMARK_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.MEDIUM_LANDMARK
+            FLAT_LANDSCAPE_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.FLAT_LANDSCAPE
+            else -> SightVisibilityClass.NOT_VISIBLE
+        }
+    }
 
     fun shouldTriggerLookup(
         touristModeEnabled: Boolean,
@@ -298,30 +438,46 @@ object TouristGuideHelper {
     fun classifyRelativeSide(headingDeg: Double, bearingToPoiDeg: Double): RelativeSide {
         val delta = ((bearingToPoiDeg - headingDeg + 540.0) % 360.0) - 180.0
         return when {
-            delta in -20.0..20.0 -> RelativeSide.AHEAD
-            delta >= -145.0 && delta < -20.0 -> RelativeSide.LEFT
-            delta > 20.0 && delta <= 145.0 -> RelativeSide.RIGHT
+            delta in -18.0..18.0 -> RelativeSide.AHEAD
+            delta >= -85.0 && delta < -18.0 -> RelativeSide.LEFT
+            delta > 18.0 && delta <= 85.0 -> RelativeSide.RIGHT
             else -> RelativeSide.BEHIND
         }
     }
 
-    fun selectBestSight(
+    fun rankVisibleCandidates(
         candidates: List<RawWikiSight>,
         currentLocation: LocationPoint,
         headingDeg: Double,
-        alreadySpokenPageIds: Set<Long>
-    ): Pair<RawWikiSight, RelativeSide>? {
-        var bestSight: RawWikiSight? = null
-        var bestSide: RelativeSide? = null
-        var bestScore = Double.NEGATIVE_INFINITY
+        alreadySpokenPageIds: Set<Long>,
+        routePoints: List<LocationPoint> = emptyList()
+    ): List<RankedSightCandidate> {
+        val upcomingRoute = if (routePoints.size >= 2) {
+            var closestIdx = 0
+            var minDist = Double.MAX_VALUE
+            for (i in routePoints.indices) {
+                val d = CarNavigationHelper.haversineMeters(
+                    currentLocation.latitude, currentLocation.longitude,
+                    routePoints[i].latitude, routePoints[i].longitude
+                )
+                if (d < minDist) {
+                    minDist = d
+                    closestIdx = i
+                }
+            }
+            routePoints.subList(closestIdx, routePoints.size)
+        } else {
+            emptyList()
+        }
 
+        val ranked = mutableListOf<RankedSightCandidate>()
         for (candidate in candidates) {
             if (candidate.pageId in alreadySpokenPageIds) continue
             if (candidate.title.isBlank()) continue
             if (candidate.articleLengthBytes < 2_500) continue
 
-            val combinedMeta = "${candidate.title} ${candidate.description}".lowercase(Locale.GERMANY)
-            if (EXCLUDED_KEYWORDS.any { combinedMeta.contains(it) }) continue
+            val visClass = classifyVisibility(candidate)
+            if (visClass == SightVisibilityClass.NOT_VISIBLE) continue
 
             val cleanedExtract = cleanWikipediaExtract(candidate.extract)
             if (cleanedExtract.length < 60) continue
@@ -330,31 +486,150 @@ object TouristGuideHelper {
                 currentLocation.latitude, currentLocation.longitude,
                 candidate.latitude, candidate.longitude
             )
-            if (distMeters < 250.0 || distMeters > 9_000.0) continue
+            if (distMeters < 200.0 || distMeters > visClass.maxVisibleDistanceMeters) continue
 
             val bearingToSight = bearingDegrees(
                 currentLocation.latitude, currentLocation.longitude,
                 candidate.latitude, candidate.longitude
             )
+            val relativeAngleDeg = ((bearingToSight - headingDeg + 540.0) % 360.0) - 180.0
             val side = classifyRelativeSide(headingDeg, bearingToSight)
             if (side == RelativeSide.BEHIND) continue
 
-            var score = ln(candidate.articleLengthBytes.toDouble().coerceAtLeast(1.0)) * 4.0
-            if (SIGHT_BONUS_KEYWORDS.any { combinedMeta.contains(it) }) {
-                score += 12.0
+            if (upcomingRoute.size >= 2) {
+                val lateralDist = minLateralDistanceToRouteMeters(
+                    candidate.latitude,
+                    candidate.longitude,
+                    upcomingRoute
+                )
+                if (lateralDist > visClass.maxVisibleDistanceMeters * 0.85) continue
             }
-            score -= (distMeters / 1_000.0) * 1.2
 
-            if (score > bestScore) {
-                bestScore = score
-                bestSight = candidate
-                bestSide = side
+            var score = ln(candidate.articleLengthBytes.toDouble().coerceAtLeast(1.0)) * 4.0
+            score += visClass.scoreBonus
+            if (kotlin.math.abs(relativeAngleDeg) in 15.0..65.0) {
+                score += 5.0
+            }
+            score -= (distMeters / 1_000.0) * 1.8
+
+            ranked.add(
+                RankedSightCandidate(
+                    sight = candidate,
+                    side = side,
+                    visibilityClass = visClass,
+                    distanceMeters = distMeters,
+                    relativeAngleDeg = relativeAngleDeg,
+                    baseScore = score
+                )
+            )
+        }
+
+        return ranked.sortedByDescending { it.baseScore }
+    }
+
+    fun selectBestSight(
+        candidates: List<RawWikiSight>,
+        currentLocation: LocationPoint,
+        headingDeg: Double,
+        alreadySpokenPageIds: Set<Long>
+    ): Pair<RawWikiSight, RelativeSide>? {
+        return rankVisibleCandidates(
+            candidates = candidates,
+            currentLocation = currentLocation,
+            headingDeg = headingDeg,
+            alreadySpokenPageIds = alreadySpokenPageIds
+        ).firstOrNull()?.let { it.sight to it.side }
+    }
+
+    fun sampleSightlinePoints(
+        observer: LocationPoint,
+        target: LocationPoint,
+        intermediateSteps: Int = 5
+    ): List<LocationPoint> {
+        val steps = intermediateSteps.coerceAtLeast(1)
+        val totalSegments = steps + 1
+        return (0..totalSegments).map { i ->
+            val f = i.toDouble() / totalSegments.toDouble()
+            LocationPoint(
+                latitude = observer.latitude + (target.latitude - observer.latitude) * f,
+                longitude = observer.longitude + (target.longitude - observer.longitude) * f
+            )
+        }
+    }
+
+    fun evaluateLineOfSight(
+        elevationsMeters: List<Double>,
+        totalDistanceMeters: Double,
+        targetHeightMeters: Double,
+        observerEyeHeightMeters: Double = 1.5
+    ): LineOfSightResult {
+        if (elevationsMeters.size < 2 || totalDistanceMeters <= 0.0) {
+            return LineOfSightResult(
+                isVisible = true,
+                minClearanceMeters = Double.MAX_VALUE,
+                targetElevationAdvantageMeters = 0.0
+            )
+        }
+
+        val hObs = elevationsMeters.first() + observerEyeHeightMeters
+        val hTargetTop = elevationsMeters.last() + targetHeightMeters
+        val lastIdx = elevationsMeters.lastIndex
+        var minClearance = Double.MAX_VALUE
+        var isVisible = true
+
+        for (i in 1 until lastIdx) {
+            val f = i.toDouble() / lastIdx.toDouble()
+            val d1 = totalDistanceMeters * f
+            val d2 = totalDistanceMeters * (1.0 - f)
+            val earthCurvatureDrop = (d1 * d2) / (2.0 * EARTH_RADIUS_METERS)
+            val rayHeight = hObs + (hTargetTop - hObs) * f - earthCurvatureDrop
+            val clearance = rayHeight - elevationsMeters[i]
+            if (clearance < minClearance) {
+                minClearance = clearance
+            }
+            if (clearance < 0.0) {
+                isVisible = false
+            } else if (totalDistanceMeters > 1_200.0 && f in 0.25..0.75 && clearance < 4.0) {
+                isVisible = false
             }
         }
 
-        val winner = bestSight ?: return null
-        val winnerSide = bestSide ?: return null
-        return winner to winnerSide
+        return LineOfSightResult(
+            isVisible = isVisible,
+            minClearanceMeters = if (minClearance == Double.MAX_VALUE) Double.MAX_VALUE else minClearance,
+            targetElevationAdvantageMeters = elevationsMeters.last() - elevationsMeters.first()
+        )
+    }
+
+    private fun minLateralDistanceToRouteMeters(
+        lat: Double,
+        lon: Double,
+        routePoints: List<LocationPoint>
+    ): Double {
+        if (routePoints.size == 1) {
+            return CarNavigationHelper.haversineMeters(lat, lon, routePoints[0].latitude, routePoints[0].longitude)
+        }
+        val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.1)
+        val metersPerLat = 111_320.0
+        val metersPerLon = 111_320.0 * cosLat
+        var best = Double.MAX_VALUE
+        for (i in 0 until routePoints.lastIndex) {
+            val a = routePoints[i]
+            val b = routePoints[i + 1]
+            val ax = (a.longitude - lon) * metersPerLon
+            val ay = (a.latitude - lat) * metersPerLat
+            val bx = (b.longitude - lon) * metersPerLon
+            val by = (b.latitude - lat) * metersPerLat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-6) (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val px = ax + t * dx
+            val py = ay + t * dy
+            val d = kotlin.math.sqrt(px * px + py * py)
+            if (d < best) best = d
+        }
+        return best
     }
 
     fun cleanWikipediaExtract(
@@ -395,11 +670,16 @@ object TouristGuideHelper {
         side: RelativeSide,
         distanceMeters: Double
     ): String {
-        val distPhrase = if (distanceMeters < 1_400.0) {
-            "in etwa einem Kilometer"
-        } else {
-            val km = (distanceMeters / 1_000.0).roundToInt().coerceAtLeast(2)
-            "in etwa $km Kilometern"
+        val distPhrase = when {
+            distanceMeters < 900.0 -> {
+                val roundedMeters = ((distanceMeters / 100.0).roundToInt().coerceAtLeast(2)) * 100
+                "in rund $roundedMeters Metern"
+            }
+            distanceMeters < 1_400.0 -> "in etwa einem Kilometer"
+            else -> {
+                val km = (distanceMeters / 1_000.0).roundToInt().coerceAtLeast(2)
+                "in etwa $km Kilometern"
+            }
         }
         val intro = "${side.spokenPrefix} $distPhrase liegt ${sight.title}."
         val cleaned = cleanWikipediaExtract(sight.extract)
@@ -427,7 +707,7 @@ class TouristGuideRepository {
     suspend fun fetchNearbySights(
         latitude: Double,
         longitude: Double,
-        radiusMeters: Int = 6_000,
+        radiusMeters: Int = 3_500,
         limit: Int = 15
     ): List<RawWikiSight> = withContext(Dispatchers.IO) {
         if (UserSettingsRepository.isOfflineModeEnabled) {
@@ -479,6 +759,39 @@ class TouristGuideRepository {
         } catch (e: Exception) {
             Log.w(TAG, "Wikipedia geosearch failed: ${e.localizedMessage}")
             emptyList()
+        }
+    }
+
+    /**
+     * Fetches terrain elevations (meters above sea level) for a batch of points via
+     * Open-Meteo Elevation API. Returns null on offline mode, network error, or mismatch.
+     */
+    suspend fun fetchElevationsBatch(points: List<LocationPoint>): List<Double>? = withContext(Dispatchers.IO) {
+        if (UserSettingsRepository.isOfflineModeEnabled || points.isEmpty()) {
+            return@withContext null
+        }
+
+        val lats = points.joinToString(",") { String.format(Locale.US, "%.4f", it.latitude) }
+        val lons = points.joinToString(",") { String.format(Locale.US, "%.4f", it.longitude) }
+        val url = "https://api.open-meteo.com/v1/elevation?latitude=$lats&longitude=$lons"
+
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Nagivator/1.0 (Android App; com.verhuelsdonk.navigator)")
+            .build()
+
+        try {
+            val body = okHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Elevation HTTP ${resp.code()}")
+                resp.body()?.string().orEmpty()
+            }
+            if (body.isBlank()) return@withContext null
+            val parsed = json.decodeFromString<OpenMeteoElevationResponse>(body)
+            if (parsed.elevation.size != points.size) return@withContext null
+            parsed.elevation
+        } catch (e: Exception) {
+            Log.w(TAG, "Open-Meteo elevation check failed: ${e.localizedMessage}")
+            null
         }
     }
 

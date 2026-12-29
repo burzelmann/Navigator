@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.car.CarVoiceGuidance
+import com.example.nagivator.data.repository.RelativeSide
 import com.example.nagivator.data.repository.TouristAnnouncement
 import com.example.nagivator.data.repository.TouristGuideHelper
 import com.example.nagivator.data.repository.TouristGuideRepository
@@ -117,9 +118,11 @@ class TouristGuideController private constructor(context: Context) {
 
         scope.launch {
             try {
+                val lookaheadMeters = (currentLocation.speedMps * 45.0).coerceIn(1_000.0, 2_200.0)
                 val (lookaheadPoint, headingDeg) = TouristGuideHelper.computeLookaheadPoint(
                     currentLocation = currentLocation,
-                    routePoints = route.geometryPoints
+                    routePoints = route.geometryPoints,
+                    lookaheadMeters = lookaheadMeters
                 )
 
                 val candidates = repository.fetchNearbySights(
@@ -128,16 +131,58 @@ class TouristGuideController private constructor(context: Context) {
                 )
                 if (candidates.isEmpty()) return@launch
 
-                val winnerPair = TouristGuideHelper.selectBestSight(
+                val topCandidates = TouristGuideHelper.rankVisibleCandidates(
                     candidates = candidates,
                     currentLocation = currentLocation,
                     headingDeg = headingDeg,
-                    alreadySpokenPageIds = spokenPageIds.toSet()
-                ) ?: return@launch
+                    alreadySpokenPageIds = spokenPageIds.toSet(),
+                    routePoints = route.geometryPoints
+                ).take(MAX_LOS_CANDIDATES)
+                if (topCandidates.isEmpty()) return@launch
 
-                val (sight, side) = winnerPair
+                // Single batched terrain Line-of-Sight check via Open-Meteo Elevation API
+                val pointsPerSightline = SIGHTLINE_INTERMEDIATE_STEPS + 2
+                val batchedPoints = topCandidates.flatMap { cand ->
+                    TouristGuideHelper.sampleSightlinePoints(
+                        observer = currentLocation,
+                        target = LocationPoint(cand.sight.latitude, cand.sight.longitude),
+                        intermediateSteps = SIGHTLINE_INTERMEDIATE_STEPS
+                    )
+                }
+                val batchedElevations = repository.fetchElevationsBatch(batchedPoints)
 
-                // Re-verify safety & navigation state right before speaking
+                val chosen = if (batchedElevations != null &&
+                    batchedElevations.size == topCandidates.size * pointsPerSightline
+                ) {
+                    topCandidates.mapIndexedNotNull { idx, cand ->
+                        val start = idx * pointsPerSightline
+                        val slice = batchedElevations.subList(start, start + pointsPerSightline)
+                        val los = TouristGuideHelper.evaluateLineOfSight(
+                            elevationsMeters = slice,
+                            totalDistanceMeters = cand.distanceMeters,
+                            targetHeightMeters = cand.visibilityClass.estimatedHeightMeters
+                        )
+                        if (!los.isVisible) {
+                            Log.d(
+                                TAG,
+                                "Skipping ${cand.sight.title}: terrain blocks sightline (clearance=${los.minClearanceMeters} m)"
+                            )
+                            null
+                        } else {
+                            val elevBonus = los.targetElevationAdvantageMeters.coerceIn(-10.0, 60.0) * 0.15
+                            cand to (cand.baseScore + elevBonus)
+                        }
+                    }.maxByOrNull { it.second }?.first
+                } else {
+                    // Graceful close-range fallback if elevation API is temporarily unreachable
+                    topCandidates.firstOrNull { cand ->
+                        cand.distanceMeters <= cand.visibilityClass.maxVisibleDistanceMeters * FALLBACK_DISTANCE_FACTOR
+                    }
+                } ?: return@launch
+
+                val sight = chosen.sight
+
+                // Re-verify safety, navigation state & live viewing angle right before speaking
                 val liveSettings = settingsRepository.settings.value
                 if (!NavigationStateHolder.isNavigating.value ||
                     !liveSettings.touristModeEnabled ||
@@ -149,15 +194,25 @@ class TouristGuideController private constructor(context: Context) {
                     return@launch
                 }
 
-                val distToSight = CarNavigationHelper.haversineMeters(
-                    currentLocation.latitude, currentLocation.longitude,
+                val liveLoc = NavigationStateHolder.currentLocation.value ?: currentLocation
+                val liveBearing = TouristGuideHelper.bearingDegrees(
+                    liveLoc.latitude, liveLoc.longitude,
                     sight.latitude, sight.longitude
                 )
-                val spokenText = TouristGuideHelper.buildSpokenAnnouncement(sight, side, distToSight)
+                val liveSide = TouristGuideHelper.classifyRelativeSide(headingDeg, liveBearing)
+                if (liveSide == RelativeSide.BEHIND) {
+                    return@launch
+                }
+
+                val distToSight = CarNavigationHelper.haversineMeters(
+                    liveLoc.latitude, liveLoc.longitude,
+                    sight.latitude, sight.longitude
+                )
+                val spokenText = TouristGuideHelper.buildSpokenAnnouncement(sight, liveSide, distToSight)
                 val announcement = TouristAnnouncement(
                     pageId = sight.pageId,
                     title = sight.title,
-                    side = side,
+                    side = liveSide,
                     distanceMeters = distToSight,
                     spokenText = spokenText
                 )
@@ -166,7 +221,7 @@ class TouristGuideController private constructor(context: Context) {
                 if (started) {
                     spokenPageIds.add(sight.pageId)
                     lastAnnouncementMs = System.currentTimeMillis()
-                    lastAnnouncementLocation = currentLocation
+                    lastAnnouncementLocation = liveLoc
                     _currentAnnouncement.value = announcement
 
                     if (onSpokenOnCar != null) {
@@ -194,6 +249,9 @@ class TouristGuideController private constructor(context: Context) {
         private const val TAG = "TouristGuideController"
         private const val LOOKUP_RETRY_COOLDOWN_MS = 90_000L
         private const val BANNER_AUTO_HIDE_MS = 18_000L
+        private const val MAX_LOS_CANDIDATES = 4
+        private const val SIGHTLINE_INTERMEDIATE_STEPS = 5
+        private const val FALLBACK_DISTANCE_FACTOR = 0.65
 
         @Volatile
         private var instance: TouristGuideController? = null

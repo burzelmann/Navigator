@@ -1,4 +1,3 @@
-Neu in diesem Update:
-• Navigation im Hintergrund: Route und Ansagen laufen weiter, auch bei ausgeschaltetem Display oder App-Wechsel – steuerbar per Benachrichtigung.
-• Entlang der Route suchen: Auf Smartphone & Android Auto direkt Parkplätze, Supermärkte, Essen, Raststätten, Tankstellen oder Ladesäulen mit Umweg-Anzeige als Stopp einfügen.
-• In der Nähe & Orts-Details: Schnelle Kategorien unter der Suche sowie Öffnungszeiten, Telefon und Website auf der Ortskarte.
+Verbesserungen im Touristenmodus:
+• Angenehmer Hinweiston: Vor jeder Sehenswürdigkeits-Ansage erklingt jetzt ein sanfter Zweiklang, damit du sofort weißt, dass gleich ein Reisetipp folgt – Navigationsansagen haben weiterhin jederzeit Vorrang.
+• Bessere Sichtbarkeit: Der Touristenmodus prüft nun Blickwinkel, Entfernung, Art der Sehenswürdigkeit sowie Hügel und Gelände dazwischen, damit möglichst nur Objekte angesagt werden, die du von deiner Position aus auch wirklich sehen kannst.

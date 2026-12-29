@@ -21,6 +21,11 @@ class TouristGuideHelperTest {
         assertEquals(RelativeSide.RIGHT, TouristGuideHelper.classifyRelativeSide(340.0, 45.0))
         assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(0.0, 180.0))
         assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(90.0, 260.0))
+        // Strict ±85° forward viewing cone rejects sights past the B-pillar
+        assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(0.0, 95.0))
+        assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(0.0, 140.0))
+        assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(0.0, 265.0))
+        assertEquals(RelativeSide.BEHIND, TouristGuideHelper.classifyRelativeSide(0.0, 220.0))
     }
 
     @Test
@@ -67,6 +72,84 @@ class TouristGuideHelperTest {
             distanceMeters = 1_100.0
         )
         assertTrue(nearSpeech.startsWith("Links von Ihnen in etwa einem Kilometer liegt Schloss Moyland."))
+
+        val closeSpeech = TouristGuideHelper.buildSpokenAnnouncement(
+            sight = sight,
+            side = RelativeSide.RIGHT,
+            distanceMeters = 520.0
+        )
+        assertTrue(closeSpeech.startsWith("Rechts von Ihnen in rund 500 Metern liegt Schloss Moyland."))
+    }
+
+    @Test
+    fun `classifyVisibility separates tall, medium, flat landmarks and rejects non-visible entries`() {
+        fun sight(title: String, desc: String) = RawWikiSight(
+            pageId = 10L,
+            title = title,
+            latitude = 51.75,
+            longitude = 6.23,
+            description = desc,
+            extract = "Ausführlicher Beschreibungstext mit mehr als sechzig Zeichen für den Test.",
+            articleLengthBytes = 10_000
+        )
+
+        assertEquals(SightVisibilityClass.MAJOR_TALL_LANDMARK, TouristGuideHelper.classifyVisibility(sight("Schloss Moyland", "Wasserschloss und Kunstmuseum")))
+        assertEquals(SightVisibilityClass.MAJOR_TALL_LANDMARK, TouristGuideHelper.classifyVisibility(sight("Rheinturm", "Fernsehturm in Düsseldorf")))
+        assertEquals(SightVisibilityClass.MAJOR_TALL_LANDMARK, TouristGuideHelper.classifyVisibility(sight("Rheinbrücke Emmerich", "Hängebrücke")))
+        assertEquals(SightVisibilityClass.MEDIUM_LANDMARK, TouristGuideHelper.classifyVisibility(sight("St. Nicolai", "Gotische Kirche in Kalkar")))
+        assertEquals(SightVisibilityClass.MEDIUM_LANDMARK, TouristGuideHelper.classifyVisibility(sight("Kalkarer Mühle", "Windmühle am Stadtrand")))
+        assertEquals(SightVisibilityClass.FLAT_LANDSCAPE, TouristGuideHelper.classifyVisibility(sight("Wisseler See", "Badesee am Niederrhein")))
+        assertEquals(SightVisibilityClass.FLAT_LANDSCAPE, TouristGuideHelper.classifyVisibility(sight("Xantener Kurpark", "Stadtpark")))
+
+        assertEquals(SightVisibilityClass.NOT_VISIBLE, TouristGuideHelper.classifyVisibility(sight("Dechenhöhle", "Tropfsteinhöhle in Iserlohn")))
+        assertEquals(SightVisibilityClass.NOT_VISIBLE, TouristGuideHelper.classifyVisibility(sight("Stadtarchiv", "Archiv der Stadt")))
+        assertEquals(SightVisibilityClass.NOT_VISIBLE, TouristGuideHelper.classifyVisibility(sight("Heimatmuseum", "Museum in der Innenstadt")))
+        assertEquals(SightVisibilityClass.NOT_VISIBLE, TouristGuideHelper.classifyVisibility(sight("Gedenktafel Altmarkt", "Gedenktafel")))
+        assertEquals(SightVisibilityClass.NOT_VISIBLE, TouristGuideHelper.classifyVisibility(sight("Musterdorf", "Stadtteil")))
+    }
+
+    @Test
+    fun `evaluateLineOfSight checks terrain obstruction, hilltop advantage and flat berm`() {
+        // Flat plain + castle (35 m) at 3 km -> clearly visible
+        val flatCastle = TouristGuideHelper.evaluateLineOfSight(
+            elevationsMeters = listOf(20.0, 20.0, 21.0, 20.0, 19.0, 20.0, 20.0),
+            totalDistanceMeters = 3_000.0,
+            targetHeightMeters = SightVisibilityClass.MAJOR_TALL_LANDMARK.estimatedHeightMeters
+        )
+        assertTrue(flatCastle.isVisible)
+
+        // Flat plain + medium windmill (16 m) at 1.2 km -> clearly visible
+        val flatMill = TouristGuideHelper.evaluateLineOfSight(
+            elevationsMeters = listOf(20.0, 20.0, 20.0, 21.0, 20.0, 20.0, 20.0),
+            totalDistanceMeters = 1_200.0,
+            targetHeightMeters = SightVisibilityClass.MEDIUM_LANDMARK.estimatedHeightMeters
+        )
+        assertTrue(flatMill.isVisible)
+
+        // Intervening ridge (90 m) blocking a castle in a valley (20 m)
+        val blockedCastle = TouristGuideHelper.evaluateLineOfSight(
+            elevationsMeters = listOf(20.0, 35.0, 80.0, 90.0, 75.0, 30.0, 20.0),
+            totalDistanceMeters = 3_000.0,
+            targetHeightMeters = SightVisibilityClass.MAJOR_TALL_LANDMARK.estimatedHeightMeters
+        )
+        assertFalse(blockedCastle.isVisible)
+
+        // Hilltop castle (110 m) above valley (25 m) -> visible with positive advantage
+        val hilltopCastle = TouristGuideHelper.evaluateLineOfSight(
+            elevationsMeters = listOf(25.0, 30.0, 38.0, 48.0, 62.0, 85.0, 110.0),
+            totalDistanceMeters = 3_500.0,
+            targetHeightMeters = SightVisibilityClass.MAJOR_TALL_LANDMARK.estimatedHeightMeters
+        )
+        assertTrue(hilltopCastle.isVisible)
+        assertTrue(hilltopCastle.targetElevationAdvantageMeters > 80.0)
+
+        // Flat lake (3 m) behind a 12 m berm -> blocked
+        val blockedLake = TouristGuideHelper.evaluateLineOfSight(
+            elevationsMeters = listOf(20.0, 22.0, 32.0, 32.0, 26.0, 21.0, 20.0),
+            totalDistanceMeters = 1_600.0,
+            targetHeightMeters = SightVisibilityClass.FLAT_LANDSCAPE.estimatedHeightMeters
+        )
+        assertFalse(blockedLake.isVisible)
     }
 
     @Test

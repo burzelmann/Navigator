@@ -3,7 +3,9 @@ package com.example.nagivator.car
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -11,9 +13,17 @@ import android.util.Log
 import com.example.nagivator.data.repository.UserSettingsRepository
 import com.example.nagivator.data.repository.VoiceSpeechRate
 import com.example.nagivator.domain.NavigationStateHolder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,9 +48,21 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
 
     private var voiceMapByName: Map<String, Voice> = emptyMap()
 
+    private val audioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var touristChimeJob: Job? = null
+    @Volatile
+    private var activeChimeTrack: AudioTrack? = null
+    private val touristChimePcm: ShortArray by lazy { TouristChimeGenerator.generateChimePcm() }
+
     private val audioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    private val chimeAudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
     private val audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -147,6 +169,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
      * system voice pack installer) so newly downloaded offline voices appear immediately.
      */
     fun reloadEngine() {
+        stopChime()
         try {
             tts?.stop()
             tts?.shutdown()
@@ -201,6 +224,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         applyVoiceSettings(settings.voiceName, settings.voiceSpeechRate)
 
         val preemptTourist = isSpeakingTouristInfo
+        stopChime()
         isSpeakingTouristInfo = false
         lastSpokenText = text
         val queueMode = if (preemptTourist) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
@@ -208,8 +232,9 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     }
 
     /**
-     * Speaks a tourist guide announcement only when no navigation guidance is active.
-     * Any subsequent turn-by-turn instruction via [speak] immediately preempts it.
+     * Plays a gentle 2-note chime on the navigation guidance channel and then speaks a
+     * tourist guide announcement, only when no navigation guidance is active.
+     * Any subsequent turn-by-turn instruction via [speak] immediately cancels the chime/speech.
      */
     fun speakTouristInfo(text: String): Boolean {
         if (!isReady || isMuted || text.isBlank() || NavigationStateHolder.isSpeaking.value) {
@@ -218,24 +243,87 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         val settings = settingsRepository.settings.value
         applyVoiceSettings(settings.voiceName, settings.voiceSpeechRate)
 
+        stopChime()
         isSpeakingTouristInfo = true
-        val started = speakInternal(
-            text = text,
-            queueMode = TextToSpeech.QUEUE_FLUSH,
-            idPrefix = "tourist_info_"
-        )
-        if (!started) {
-            isSpeakingTouristInfo = false
+        NavigationStateHolder.setSpeaking(true)
+        try {
+            audioManager.requestAudioFocus(audioFocusRequest)
+        } catch (_: Exception) {}
+
+        touristChimeJob = audioScope.launch {
+            var track: AudioTrack? = null
+            try {
+                val pcm = touristChimePcm
+                val bufferBytes = pcm.size * 2
+                val audioFormat = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(TouristChimeGenerator.SAMPLE_RATE_HZ)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(chimeAudioAttributes)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                val written = track.write(pcm, 0, pcm.size)
+                if (written > 0 && isActive && !isMuted && isSpeakingTouristInfo) {
+                    activeChimeTrack = track
+                    track.play()
+                    delay(TouristChimeGenerator.CHIME_DURATION_MS + TouristChimeGenerator.POST_CHIME_PAUSE_MS)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "Tourist chime playback failed, falling back to TTS: ${e.localizedMessage}")
+            } finally {
+                val toRelease = activeChimeTrack ?: track
+                activeChimeTrack = null
+                if (toRelease != null) {
+                    runCatching { toRelease.stop() }
+                    runCatching { toRelease.release() }
+                }
+            }
+
+            if (!isActive || isMuted || !isSpeakingTouristInfo || !isReady) {
+                return@launch
+            }
+
+            val started = speakInternal(
+                text = text,
+                queueMode = TextToSpeech.QUEUE_FLUSH,
+                idPrefix = "tourist_info_",
+                requestFocus = false
+            )
+            if (!started) {
+                isSpeakingTouristInfo = false
+                NavigationStateHolder.setSpeaking(false)
+                abandonFocus()
+            }
         }
-        return started
+        return true
     }
 
     fun stopTouristInfo() {
-        if (!isSpeakingTouristInfo) return
+        val hadChime = touristChimeJob != null || activeChimeTrack != null
+        stopChime()
+        if (!isSpeakingTouristInfo && !hadChime) return
         isSpeakingTouristInfo = false
         tts?.stop()
         NavigationStateHolder.setSpeaking(false)
         abandonFocus()
+    }
+
+    private fun stopChime() {
+        val job = touristChimeJob
+        touristChimeJob = null
+        job?.cancel()
+        val track = activeChimeTrack
+        activeChimeTrack = null
+        if (track != null) {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
     }
 
     /**
@@ -243,6 +331,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
      * can comfortably adjust the car's navigation volume knob at any time.
      */
     fun speakTestPrompt() {
+        stopChime()
         val text = "Test der Sprachausgabe. Sie können jetzt die Navigationslautstärke am Autoradio einstellen."
         if (!isReady) {
             pendingPrompt = text
@@ -261,6 +350,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
         preferredVoiceName: String? = settingsRepository.settings.value.voiceName,
         speechRate: VoiceSpeechRate = settingsRepository.settings.value.voiceSpeechRate
     ) {
+        stopChime()
         val text = "In zweihundert Metern rechts abbiegen auf die Hauptstraße."
         if (!isReady) {
             pendingPrompt = text
@@ -273,12 +363,15 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     private fun speakInternal(
         text: String,
         queueMode: Int,
-        idPrefix: String = "car_nav_utterance_"
+        idPrefix: String = "car_nav_utterance_",
+        requestFocus: Boolean = true
     ): Boolean {
         Log.i(TAG, "SPEAK: $text")
-        try {
-            audioManager.requestAudioFocus(audioFocusRequest)
-        } catch (_: Exception) {}
+        if (requestFocus) {
+            try {
+                audioManager.requestAudioFocus(audioFocusRequest)
+            } catch (_: Exception) {}
+        }
         val id = "$idPrefix${utteranceCounter.incrementAndGet()}"
         val res = tts?.speak(text, queueMode, null, id)
         if (res == TextToSpeech.SUCCESS) {
@@ -297,6 +390,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     fun setMuted(muted: Boolean) {
         isMuted = muted
         if (muted) {
+            stopChime()
             isSpeakingTouristInfo = false
             tts?.stop()
             NavigationStateHolder.setSpeaking(false)
@@ -305,6 +399,7 @@ class CarVoiceGuidance(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
+        stopChime()
         isSpeakingTouristInfo = false
         tts?.stop()
         tts?.shutdown()
