@@ -8,6 +8,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -27,28 +31,41 @@ enum class RelativeSide(val spokenPrefix: String, val shortLabel: String) {
     BEHIND("", "")
 }
 
+enum class ObserverEnvironment {
+    OPEN,
+    BUILT_UP,
+    FOREST,
+    ENCLOSED_ROAD,
+    UNKNOWN
+}
+
 enum class SightVisibilityClass(
     val maxVisibleDistanceMeters: Double,
+    val maxLateralDistanceMeters: Double,
     val estimatedHeightMeters: Double,
     val scoreBonus: Double
 ) {
-    MAJOR_TALL_LANDMARK(
-        maxVisibleDistanceMeters = 4_500.0,
-        estimatedHeightMeters = 35.0,
+    PROMINENT_FAR_LANDMARK(
+        maxVisibleDistanceMeters = 2_800.0,
+        maxLateralDistanceMeters = 1_800.0,
+        estimatedHeightMeters = 40.0,
         scoreBonus = 18.0
     ),
-    MEDIUM_LANDMARK(
-        maxVisibleDistanceMeters = 2_000.0,
+    NEAR_LANDMARK(
+        maxVisibleDistanceMeters = 1_000.0,
+        maxLateralDistanceMeters = 650.0,
         estimatedHeightMeters = 16.0,
-        scoreBonus = 10.0
+        scoreBonus = 12.0
     ),
-    FLAT_LANDSCAPE(
-        maxVisibleDistanceMeters = 2_200.0,
+    NEAR_FLAT_LANDSCAPE(
+        maxVisibleDistanceMeters = 900.0,
+        maxLateralDistanceMeters = 500.0,
         estimatedHeightMeters = 3.0,
         scoreBonus = 8.0
     ),
     NOT_VISIBLE(
         maxVisibleDistanceMeters = 0.0,
+        maxLateralDistanceMeters = 0.0,
         estimatedHeightMeters = 0.0,
         scoreBonus = 0.0
     )
@@ -60,7 +77,8 @@ data class RankedSightCandidate(
     val visibilityClass: SightVisibilityClass,
     val distanceMeters: Double,
     val relativeAngleDeg: Double,
-    val baseScore: Double
+    val baseScore: Double,
+    val requiresHilltopElevation: Boolean = false
 )
 
 data class LineOfSightResult(
@@ -194,114 +212,314 @@ object TouristGuideHelper {
         "gefecht"
     )
 
-    private val MAJOR_TALL_KEYWORDS = listOf(
-        "schloss",
-        "burg",
-        "festung",
-        "burgruine",
-        "wasserburg",
-        "zitadelle",
-        "dom",
-        "kathedrale",
-        "münster",
-        "basilika",
-        "kloster",
-        "abtei",
-        "wallfahrtskirche",
-        "turm",
+    // Matches German Wikipedia short descriptions whose *subject* is a town/settlement/district
+    // (e.g. "Stadt im Kreis Wesel", "Gemeinde im Kreis Kleve", "Ortsteil von ...") without falsely
+    // rejecting landmarks located *in* a city like "Fernsehturm in Düsseldorf" or
+    // "Wasserschloss in der Gemeinde Bedburg-Hau".
+    private val SETTLEMENT_DESC_REGEX = Regex(
+        "^(?:ehemalig(?:e|er|es)\\s+|kreisfrei(?:e|er|es)\\s+|große\\s+|kleine\\s+|historisch(?:e|er|es)\\s+|amtlich(?:e|er|es)\\s+|bayerisch(?:e|er|es)\\s+|preußisch(?:e|er|es)\\s+)?" +
+            "(?:stadt|großstadt|kreisstadt|kleinstadt|gemeinde|ortsteil|stadtteil|dorf|ortschaft|stadtbezirk|bezirk|kommune|landkreis|samtgemeinde|verbandsgemeinde|verwaltungsgemeinschaft|kurort)\\b"
+    )
+
+    private val SETTLEMENT_EXTRACT_REGEX = Regex(
+        "\\bist\\s+(?:ein|eine)\\s+(?:ehemalig(?:e|er|es)\\s+|kreisfrei(?:e|er|es)\\s+)?" +
+            "(?:stadt|großstadt|kreisstadt|kleinstadt|gemeinde|ortsteil|stadtteil|dorf|ortschaft|stadtbezirk|kommune|landkreis|kurort)\\b"
+    )
+
+    private val GENERIC_NON_LANDMARK_EXCLUSIONS = listOf(
+        "gewerbepark",
+        "industriepark",
+        "technologiepark",
+        "wohnpark",
+        "einkaufszentrum",
+        "fachmarktzentrum"
+    )
+
+    private val PROMINENT_FAR_KEYWORDS = listOf(
         "fernsehturm",
         "funkturm",
+        "sendeturm",
         "aussichtsturm",
-        "wasserturm",
         "leuchtturm",
-        "brücke",
+        "kühlturm",
+        "kraftwerk",
+        "gasometer",
+        "förderturm",
+        "halde",
+        "windpark",
+        "kathedrale",
+        "basilika",
         "talbrücke",
+        "schrägseilbrücke",
+        "hängebrücke",
+        "rheinbrücke",
+        "elbebrücke",
+        "donaubrücke",
+        "moselbrücke",
+        "autobahnbrücke",
+        "eisenbahnbrücke",
         "viadukt",
         "aquädukt",
         "schiffshebewerk",
         "talsperre",
-        "berg",
+        "staumauer",
+        "festung",
+        "zitadelle",
+        "höhenburg",
         "gipfel",
-        "gebirge",
         "vulkan",
         "felsen",
         "klippe",
-        "halde",
-        "förderturm",
-        "kraftwerk",
-        "kühlturm",
-        "windpark",
-        "gasometer",
         "stadion",
-        "arena",
-        "denkmal",
-        "monument",
-        "palast",
-        "residenz",
-        "palais"
+        "arena"
     )
 
-    private val MEDIUM_LANDMARK_KEYWORDS = listOf(
+    private val PROMINENT_FAR_REGEXES = listOf(
+        Regex("\\bdom\\b"),
+        Regex("\\bmünster\\b")
+    )
+
+    private val ELEVATION_DESC_REGEXES = listOf(
+        Regex("\\bberg\\b"),
+        Regex("\\berhebung\\b"),
+        Regex("\\banhöhe\\b"),
+        Regex("\\bgebirge\\b"),
+        Regex("\\bhöhenzug\\b"),
+        Regex("\\btafelberg\\b"),
+        Regex("\\binselberg\\b")
+    )
+
+    private val NEAR_LANDMARK_KEYWORDS = listOf(
+        "schloss",
+        "wasserschloss",
+        "palast",
+        "palais",
+        "residenz",
+        "burgruine",
+        "wasserburg",
+        "kloster",
+        "abtei",
+        "wallfahrtskirche",
         "kirche",
         "kapelle",
         "windmühle",
+        "wassermühle",
         "mühle",
+        "wasserturm",
         "rathaus",
-        "altstadt",
-        "stadtmauer",
         "stadttor",
-        "speicher",
+        "stadtmauer",
         "zeche",
+        "speicher",
         "gutshof",
         "herrenhaus",
         "ruine",
         "therme",
-        "unesco",
-        "weltkulturerbe"
+        "monument",
+        "siegessäule",
+        "reiterdenkmal",
+        "kriegerdenkmal",
+        "nationaldenkmal"
     )
 
-    private val FLAT_LANDSCAPE_KEYWORDS = listOf(
-        "see",
+    private val NEAR_LANDMARK_REGEXES = listOf(
+        Regex("\\bburg\\b"),
+        Regex("\\bturm\\b"),
+        Regex("\\baltstadt\\b"),
+        Regex("\\b[a-zäöüß]*brücke\\b")
+    )
+
+    private val STREET_COMPOUND_REGEX = Regex(
+        "\\b[a-zäöüß-]+(?:straße|strasse|weg|gasse|allee|platz|ring|chaussee)\\b"
+    )
+
+    private val NEAR_FLAT_LANDSCAPE_KEYWORDS = listOf(
         "stausee",
-        "fluss",
-        "kanal",
-        "insel",
-        "halbinsel",
         "wasserfall",
         "schlucht",
-        "park",
-        "garten",
+        "hafen",
+        "schleuse",
         "freizeitpark",
         "zoo",
         "tierpark",
-        "hafen",
-        "schleuse",
-        "nationalpark",
-        "naturpark"
+        "kurpark",
+        "schlosspark",
+        "stadtpark",
+        "botanischer garten"
     )
 
+    private val NEAR_FLAT_LANDSCAPE_REGEXES = listOf(
+        Regex("\\bsee\\b")
+    )
+
+    private val HILLTOP_UPGRADE_KEYWORDS = listOf(
+        "schloss",
+        "kloster",
+        "abtei",
+        "kirche",
+        "burgruine"
+    )
+
+    private val HILLTOP_UPGRADE_REGEX = Regex("\\bburg\\b")
+
+    private val parserJson = Json { ignoreUnknownKeys = true }
+
     fun classifyVisibility(sight: RawWikiSight): SightVisibilityClass {
-        val metaText = "${sight.title} ${sight.description}".lowercase(Locale.GERMANY)
+        val titleLower = sight.title.lowercase(Locale.GERMANY)
+        val descLower = sight.description.lowercase(Locale.GERMANY)
+        val metaText = "$titleLower $descLower"
+
         if (EXCLUDED_KEYWORDS.any { metaText.contains(it) }) {
             return SightVisibilityClass.NOT_VISIBLE
         }
+        if (GENERIC_NON_LANDMARK_EXCLUSIONS.any { metaText.contains(it) }) {
+            return SightVisibilityClass.NOT_VISIBLE
+        }
+        if (descLower.isNotBlank() && SETTLEMENT_DESC_REGEX.containsMatchIn(descLower)) {
+            return SightVisibilityClass.NOT_VISIBLE
+        }
 
-        val searchText = if (sight.description.isBlank() && sight.extract.isNotBlank()) {
+        val searchTextRaw = if (descLower.isBlank() && sight.extract.isNotBlank()) {
             val firstSentence = Regex("(?<=[.!?])\\s+").split(sight.extract.trim()).firstOrNull().orEmpty()
-            "${sight.title} $firstSentence".lowercase(Locale.GERMANY)
+            val firstLower = firstSentence.lowercase(Locale.GERMANY)
+            if (EXCLUDED_KEYWORDS.any { firstLower.contains(it) } ||
+                GENERIC_NON_LANDMARK_EXCLUSIONS.any { firstLower.contains(it) }
+            ) {
+                return SightVisibilityClass.NOT_VISIBLE
+            }
+            if (SETTLEMENT_EXTRACT_REGEX.containsMatchIn(firstLower)) {
+                return SightVisibilityClass.NOT_VISIBLE
+            }
+            "$titleLower $firstLower"
         } else {
             metaText
         }
 
-        if (EXCLUDED_KEYWORDS.any { searchText.contains(it) }) {
-            return SightVisibilityClass.NOT_VISIBLE
+        // Do not let generic heritage tags like "Baudenkmal" / "Kulturdenkmal" or street names
+        // like "Altstadtstraße" / "Schlossallee" / "Mühlenweg" act as visible landmarks.
+        val searchText = searchTextRaw
+            .replace(STREET_COMPOUND_REGEX, " ")
+            .replace("baudenkmal", " ")
+            .replace("kulturdenkmal", " ")
+
+        val isElevationDesc = descLower.isNotBlank() && ELEVATION_DESC_REGEXES.any { it.containsMatchIn(descLower) }
+
+        return when {
+            isElevationDesc ||
+                PROMINENT_FAR_KEYWORDS.any { searchText.contains(it) } ||
+                PROMINENT_FAR_REGEXES.any { it.containsMatchIn(searchText) } -> SightVisibilityClass.PROMINENT_FAR_LANDMARK
+
+            NEAR_LANDMARK_KEYWORDS.any { searchText.contains(it) } ||
+                NEAR_LANDMARK_REGEXES.any { it.containsMatchIn(searchText) } -> SightVisibilityClass.NEAR_LANDMARK
+
+            NEAR_FLAT_LANDSCAPE_KEYWORDS.any { searchText.contains(it) } ||
+                NEAR_FLAT_LANDSCAPE_REGEXES.any { it.containsMatchIn(searchText) } -> SightVisibilityClass.NEAR_FLAT_LANDSCAPE
+
+            else -> SightVisibilityClass.NOT_VISIBLE
+        }
+    }
+
+    private fun supportsHilltopUpgrade(sight: RawWikiSight): Boolean {
+        val metaText = "${sight.title} ${sight.description}".lowercase(Locale.GERMANY)
+        return HILLTOP_UPGRADE_KEYWORDS.any { metaText.contains(it) } ||
+            HILLTOP_UPGRADE_REGEX.containsMatchIn(metaText)
+    }
+
+    fun parseObserverEnvironmentJson(rawJson: String): ObserverEnvironment {
+        val trimmed = rawJson.trimStart()
+        if (!trimmed.startsWith("{")) return ObserverEnvironment.UNKNOWN
+        val root = runCatching { parserJson.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+            ?: return ObserverEnvironment.UNKNOWN
+        val elements = root["elements"] as? JsonArray ?: return ObserverEnvironment.OPEN
+
+        var hasForest = false
+        var hasBuiltUp = false
+
+        for (el in elements) {
+            val tags = (el as? JsonObject)?.get("tags") as? JsonObject ?: continue
+            val tunnel = tags["tunnel"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            val cutting = tags["cutting"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            val barrier = tags["barrier"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            if (tunnel == "yes" || cutting == "yes" || barrier == "noise_barrier" || barrier == "wall") {
+                return ObserverEnvironment.ENCLOSED_ROAD
+            }
+            val landuse = tags["landuse"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            val natural = tags["natural"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            if (landuse == "forest" || natural == "wood") {
+                hasForest = true
+            } else if (landuse == "residential" || landuse == "industrial" || landuse == "commercial" || landuse == "retail") {
+                hasBuiltUp = true
+            }
         }
 
         return when {
-            MAJOR_TALL_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.MAJOR_TALL_LANDMARK
-            MEDIUM_LANDMARK_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.MEDIUM_LANDMARK
-            FLAT_LANDSCAPE_KEYWORDS.any { searchText.contains(it) } -> SightVisibilityClass.FLAT_LANDSCAPE
-            else -> SightVisibilityClass.NOT_VISIBLE
+            hasForest -> ObserverEnvironment.FOREST
+            hasBuiltUp -> ObserverEnvironment.BUILT_UP
+            else -> ObserverEnvironment.OPEN
+        }
+    }
+
+    fun parseSightlineCoverObstacleMetersJson(rawJson: String): Double? {
+        val trimmed = rawJson.trimStart()
+        if (!trimmed.startsWith("{")) return null
+        val root = runCatching { parserJson.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+            ?: return null
+        val elements = root["elements"] as? JsonArray ?: return 2.0
+
+        var maxObstacle = 2.0
+        for (el in elements) {
+            val tags = (el as? JsonObject)?.get("tags") as? JsonObject ?: continue
+            val landuse = tags["landuse"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            val natural = tags["natural"]?.jsonPrimitive?.content?.lowercase(Locale.ROOT)
+            when {
+                landuse == "forest" || natural == "wood" -> return 22.0
+                landuse == "residential" || landuse == "industrial" || landuse == "commercial" || landuse == "retail" -> {
+                    if (12.0 > maxObstacle) maxObstacle = 12.0
+                }
+            }
+        }
+        return maxObstacle
+    }
+
+    fun isAllowedInObserverEnvironment(
+        env: ObserverEnvironment,
+        candidate: RankedSightCandidate,
+        los: LineOfSightResult?
+    ): Boolean {
+        return when (env) {
+            ObserverEnvironment.ENCLOSED_ROAD -> false
+
+            ObserverEnvironment.FOREST -> {
+                candidate.distanceMeters <= 350.0 || (
+                    candidate.visibilityClass == SightVisibilityClass.PROMINENT_FAR_LANDMARK &&
+                        los != null &&
+                        los.isVisible &&
+                        los.targetElevationAdvantageMeters >= 55.0 &&
+                        los.minClearanceMeters >= 15.0
+                    )
+            }
+
+            ObserverEnvironment.BUILT_UP -> {
+                candidate.distanceMeters <= 650.0 || (
+                    candidate.visibilityClass == SightVisibilityClass.PROMINENT_FAR_LANDMARK &&
+                        candidate.distanceMeters <= 1_400.0 &&
+                        los != null &&
+                        los.isVisible &&
+                        los.minClearanceMeters >= 12.0
+                    )
+            }
+
+            ObserverEnvironment.OPEN -> true
+
+            ObserverEnvironment.UNKNOWN -> {
+                candidate.distanceMeters <= 1_000.0 || (
+                    candidate.visibilityClass == SightVisibilityClass.PROMINENT_FAR_LANDMARK &&
+                        candidate.distanceMeters <= 1_500.0 &&
+                        los != null &&
+                        los.isVisible &&
+                        los.targetElevationAdvantageMeters >= 35.0
+                    )
+            }
         }
     }
 
@@ -486,7 +704,13 @@ object TouristGuideHelper {
                 currentLocation.latitude, currentLocation.longitude,
                 candidate.latitude, candidate.longitude
             )
-            if (distMeters < 200.0 || distMeters > visClass.maxVisibleDistanceMeters) continue
+            if (distMeters < 200.0) continue
+
+            val isHilltopUpgradeCandidate = visClass == SightVisibilityClass.NEAR_LANDMARK &&
+                distMeters > visClass.maxVisibleDistanceMeters &&
+                distMeters <= 2_200.0 &&
+                supportsHilltopUpgrade(candidate)
+            if (distMeters > visClass.maxVisibleDistanceMeters && !isHilltopUpgradeCandidate) continue
 
             val bearingToSight = bearingDegrees(
                 currentLocation.latitude, currentLocation.longitude,
@@ -502,7 +726,8 @@ object TouristGuideHelper {
                     candidate.longitude,
                     upcomingRoute
                 )
-                if (lateralDist > visClass.maxVisibleDistanceMeters * 0.85) continue
+                val maxLateral = if (isHilltopUpgradeCandidate) 1_300.0 else visClass.maxLateralDistanceMeters
+                if (lateralDist > maxLateral) continue
             }
 
             var score = ln(candidate.articleLengthBytes.toDouble().coerceAtLeast(1.0)) * 4.0
@@ -519,7 +744,8 @@ object TouristGuideHelper {
                     visibilityClass = visClass,
                     distanceMeters = distMeters,
                     relativeAngleDeg = relativeAngleDeg,
-                    baseScore = score
+                    baseScore = score,
+                    requiresHilltopElevation = isHilltopUpgradeCandidate
                 )
             )
         }
@@ -561,7 +787,9 @@ object TouristGuideHelper {
         elevationsMeters: List<Double>,
         totalDistanceMeters: Double,
         targetHeightMeters: Double,
-        observerEyeHeightMeters: Double = 1.5
+        observerEyeHeightMeters: Double = 1.5,
+        intermediateCoverObstacleMeters: Double = 2.0,
+        nearFieldObstacleMeters: Double = 0.0
     ): LineOfSightResult {
         if (elevationsMeters.size < 2 || totalDistanceMeters <= 0.0) {
             return LineOfSightResult(
@@ -583,13 +811,18 @@ object TouristGuideHelper {
             val d2 = totalDistanceMeters * (1.0 - f)
             val earthCurvatureDrop = (d1 * d2) / (2.0 * EARTH_RADIUS_METERS)
             val rayHeight = hObs + (hTargetTop - hObs) * f - earthCurvatureDrop
-            val clearance = rayHeight - elevationsMeters[i]
+            val obstacle = when {
+                f < 0.25 -> nearFieldObstacleMeters
+                f <= 0.75 -> intermediateCoverObstacleMeters
+                else -> minOf(intermediateCoverObstacleMeters, 4.0)
+            }
+            val clearance = rayHeight - (elevationsMeters[i] + obstacle)
             if (clearance < minClearance) {
                 minClearance = clearance
             }
             if (clearance < 0.0) {
                 isVisible = false
-            } else if (totalDistanceMeters > 1_200.0 && f in 0.25..0.75 && clearance < 4.0) {
+            } else if (totalDistanceMeters > 1_200.0 && f in 0.25..0.75 && clearance < 3.0) {
                 isVisible = false
             }
         }
@@ -704,10 +937,78 @@ class TouristGuideRepository {
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    private val overpassClient = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun fetchObserverEnvironment(point: LocationPoint): ObserverEnvironment = withContext(Dispatchers.IO) {
+        if (UserSettingsRepository.isOfflineModeEnabled) {
+            return@withContext ObserverEnvironment.UNKNOWN
+        }
+        val coord = String.format(Locale.US, "%.4f,%.4f", point.latitude, point.longitude)
+        val query = "[out:json][timeout:3];" +
+            "is_in($coord)->.a;" +
+            "(area.a[\"landuse\"~\"forest|residential|industrial|commercial|retail\"];" +
+            "area.a[\"natural\"=\"wood\"];" +
+            "way(around:75,$coord)[\"landuse\"=\"forest\"];" +
+            "way(around:75,$coord)[\"natural\"=\"wood\"];" +
+            "way(around:45,$coord)[\"barrier\"~\"noise_barrier|wall\"];" +
+            "way(around:35,$coord)[\"tunnel\"=\"yes\"];" +
+            "way(around:35,$coord)[\"cutting\"=\"yes\"];);" +
+            "out tags;"
+        val body = executeOverpassQuery(query) ?: return@withContext ObserverEnvironment.UNKNOWN
+        TouristGuideHelper.parseObserverEnvironmentJson(body)
+    }
+
+    suspend fun fetchSightlineCoverObstacleMeters(
+        observer: LocationPoint,
+        target: LocationPoint
+    ): Double? = withContext(Dispatchers.IO) {
+        if (UserSettingsRepository.isOfflineModeEnabled) {
+            return@withContext null
+        }
+        val p1Lat = observer.latitude + (target.latitude - observer.latitude) * 0.35
+        val p1Lon = observer.longitude + (target.longitude - observer.longitude) * 0.35
+        val p2Lat = observer.latitude + (target.latitude - observer.latitude) * 0.65
+        val p2Lon = observer.longitude + (target.longitude - observer.longitude) * 0.65
+        val c1 = String.format(Locale.US, "%.4f,%.4f", p1Lat, p1Lon)
+        val c2 = String.format(Locale.US, "%.4f,%.4f", p2Lat, p2Lon)
+        val query = "[out:json][timeout:3];" +
+            "is_in($c1)->.a;is_in($c2)->.b;" +
+            "(area.a[\"landuse\"~\"forest|residential|industrial|commercial|retail\"];" +
+            "area.a[\"natural\"=\"wood\"];" +
+            "area.b[\"landuse\"~\"forest|residential|industrial|commercial|retail\"];" +
+            "area.b[\"natural\"=\"wood\"];);" +
+            "out tags;"
+        val body = executeOverpassQuery(query) ?: return@withContext null
+        TouristGuideHelper.parseSightlineCoverObstacleMetersJson(body)
+    }
+
+    private fun executeOverpassQuery(query: String): String? {
+        val request = Request.Builder()
+            .url("https://overpass-api.de/api/interpreter")
+            .header("User-Agent", "Nagivator/1.0 (Android App; com.verhuelsdonk.navigator)")
+            .header("Accept", "application/json")
+            .post(FormBody.Builder().add("data", query).build())
+            .build()
+        return try {
+            overpassClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body()?.string().orEmpty()
+                if (!body.trimStart().startsWith("{")) null else body
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Overpass land-cover check failed: ${e.localizedMessage}")
+            null
+        }
+    }
+
     suspend fun fetchNearbySights(
         latitude: Double,
         longitude: Double,
-        radiusMeters: Int = 3_500,
+        radiusMeters: Int = 2_200,
         limit: Int = 15
     ): List<RawWikiSight> = withContext(Dispatchers.IO) {
         if (UserSettingsRepository.isOfflineModeEnabled) {

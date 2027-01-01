@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.nagivator.car.CarNavigationHelper
 import com.example.nagivator.car.CarVoiceGuidance
+import com.example.nagivator.data.repository.ObserverEnvironment
 import com.example.nagivator.data.repository.RelativeSide
 import com.example.nagivator.data.repository.TouristAnnouncement
 import com.example.nagivator.data.repository.TouristGuideHelper
@@ -118,7 +119,13 @@ class TouristGuideController private constructor(context: Context) {
 
         scope.launch {
             try {
-                val lookaheadMeters = (currentLocation.speedMps * 45.0).coerceIn(1_000.0, 2_200.0)
+                val observerEnv = repository.fetchObserverEnvironment(currentLocation)
+                if (observerEnv == ObserverEnvironment.ENCLOSED_ROAD) {
+                    Log.d(TAG, "Skipping tourist lookup: observer is in enclosed road (tunnel/noise barrier/cutting)")
+                    return@launch
+                }
+
+                val lookaheadMeters = (currentLocation.speedMps * 28.0).coerceIn(500.0, 1_100.0)
                 val (lookaheadPoint, headingDeg) = TouristGuideHelper.computeLookaheadPoint(
                     currentLocation = currentLocation,
                     routePoints = route.geometryPoints,
@@ -151,36 +158,90 @@ class TouristGuideController private constructor(context: Context) {
                 }
                 val batchedElevations = repository.fetchElevationsBatch(batchedPoints)
 
-                val chosen = if (batchedElevations != null &&
+                val nearFieldObstacle = when (observerEnv) {
+                    ObserverEnvironment.FOREST -> 22.0
+                    ObserverEnvironment.BUILT_UP -> 12.0
+                    else -> 0.0
+                }
+
+                val chosenPair = if (batchedElevations != null &&
                     batchedElevations.size == topCandidates.size * pointsPerSightline
                 ) {
                     topCandidates.mapIndexedNotNull { idx, cand ->
                         val start = idx * pointsPerSightline
                         val slice = batchedElevations.subList(start, start + pointsPerSightline)
-                        val los = TouristGuideHelper.evaluateLineOfSight(
+                        val terrainLos = TouristGuideHelper.evaluateLineOfSight(
                             elevationsMeters = slice,
                             totalDistanceMeters = cand.distanceMeters,
-                            targetHeightMeters = cand.visibilityClass.estimatedHeightMeters
+                            targetHeightMeters = cand.visibilityClass.estimatedHeightMeters,
+                            intermediateCoverObstacleMeters = 2.0,
+                            nearFieldObstacleMeters = nearFieldObstacle
                         )
-                        if (!los.isVisible) {
+                        if (!terrainLos.isVisible) {
                             Log.d(
                                 TAG,
-                                "Skipping ${cand.sight.title}: terrain blocks sightline (clearance=${los.minClearanceMeters} m)"
+                                "Skipping ${cand.sight.title}: terrain/near-field blocks sightline (env=$observerEnv, clearance=${terrainLos.minClearanceMeters} m)"
                             )
-                            null
-                        } else {
-                            val elevBonus = los.targetElevationAdvantageMeters.coerceIn(-10.0, 60.0) * 0.15
-                            cand to (cand.baseScore + elevBonus)
+                            return@mapIndexedNotNull null
                         }
-                    }.maxByOrNull { it.second }?.first
+                        if (cand.requiresHilltopElevation && terrainLos.targetElevationAdvantageMeters < 35.0) {
+                            Log.d(
+                                TAG,
+                                "Skipping ${cand.sight.title}: hilltop upgrade requires >=35 m elevation advantage (got ${terrainLos.targetElevationAdvantageMeters} m)"
+                            )
+                            return@mapIndexedNotNull null
+                        }
+                        if (!TouristGuideHelper.isAllowedInObserverEnvironment(observerEnv, cand, terrainLos)) {
+                            Log.d(
+                                TAG,
+                                "Skipping ${cand.sight.title}: blocked by observer environment $observerEnv (dist=${cand.distanceMeters} m)"
+                            )
+                            return@mapIndexedNotNull null
+                        }
+
+                        val finalLos = if (observerEnv == ObserverEnvironment.OPEN && cand.distanceMeters > 600.0) {
+                            val coverObstacle = repository.fetchSightlineCoverObstacleMeters(
+                                observer = currentLocation,
+                                target = LocationPoint(cand.sight.latitude, cand.sight.longitude)
+                            ) ?: 15.0
+                            val coverLos = TouristGuideHelper.evaluateLineOfSight(
+                                elevationsMeters = slice,
+                                totalDistanceMeters = cand.distanceMeters,
+                                targetHeightMeters = cand.visibilityClass.estimatedHeightMeters,
+                                intermediateCoverObstacleMeters = coverObstacle,
+                                nearFieldObstacleMeters = nearFieldObstacle
+                            )
+                            if (!coverLos.isVisible || !TouristGuideHelper.isAllowedInObserverEnvironment(observerEnv, cand, coverLos)) {
+                                Log.d(
+                                    TAG,
+                                    "Skipping ${cand.sight.title}: sightline cover ($coverObstacle m) blocks view (clearance=${coverLos.minClearanceMeters} m)"
+                                )
+                                return@mapIndexedNotNull null
+                            }
+                            coverLos
+                        } else {
+                            terrainLos
+                        }
+
+                        val elevBonus = finalLos.targetElevationAdvantageMeters.coerceIn(-10.0, 60.0) * 0.15
+                        Triple(cand, finalLos, cand.baseScore + elevBonus)
+                    }.maxByOrNull { it.third }
                 } else {
-                    // Graceful close-range fallback if elevation API is temporarily unreachable
+                    // Strict close-range fail-safe when elevation API is unreachable
                     topCandidates.firstOrNull { cand ->
-                        cand.distanceMeters <= cand.visibilityClass.maxVisibleDistanceMeters * FALLBACK_DISTANCE_FACTOR
-                    }
+                        observerEnv == ObserverEnvironment.OPEN &&
+                            !cand.requiresHilltopElevation &&
+                            cand.distanceMeters <= FALLBACK_OPEN_MAX_DISTANCE_METERS
+                    }?.let { Triple(it, null, it.baseScore) }
                 } ?: return@launch
 
+                val chosen = chosenPair.first
+                val chosenLos = chosenPair.second
                 val sight = chosen.sight
+                Log.d(
+                    TAG,
+                    "Selected sight '${sight.title}' (env=$observerEnv, class=${chosen.visibilityClass}, dist=${chosen.distanceMeters.toInt()} m, clearance=${chosenLos?.minClearanceMeters?.toInt() ?: -1} m)"
+                )
 
                 // Re-verify safety, navigation state & live viewing angle right before speaking
                 val liveSettings = settingsRepository.settings.value
@@ -251,7 +312,7 @@ class TouristGuideController private constructor(context: Context) {
         private const val BANNER_AUTO_HIDE_MS = 18_000L
         private const val MAX_LOS_CANDIDATES = 4
         private const val SIGHTLINE_INTERMEDIATE_STEPS = 5
-        private const val FALLBACK_DISTANCE_FACTOR = 0.65
+        private const val FALLBACK_OPEN_MAX_DISTANCE_METERS = 850.0
 
         @Volatile
         private var instance: TouristGuideController? = null

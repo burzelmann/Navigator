@@ -1,3 +1,4 @@
-Verbesserungen im Touristenmodus:
-• Angenehmer Hinweiston: Vor jeder Sehenswürdigkeits-Ansage erklingt jetzt ein sanfter Zweiklang, damit du sofort weißt, dass gleich ein Reisetipp folgt – Navigationsansagen haben weiterhin jederzeit Vorrang.
-• Bessere Sichtbarkeit: Der Touristenmodus prüft nun Blickwinkel, Entfernung, Art der Sehenswürdigkeit sowie Hügel und Gelände dazwischen, damit möglichst nur Objekte angesagt werden, die du von deiner Position aus auch wirklich sehen kannst.
+Sichtbarkeit im Touristenmodus deutlich verbessert:
+• Keine Ansagen mehr aus dem Wald heraus oder hinter Lärmschutzwänden und Tunneln – die App prüft jetzt deine Umgebung sowie Wald und Bebauung auf der Sichtlinie.
+• Realistischere Entfernungen: Normale Sehenswürdigkeiten werden nur noch bis ca. 1 km angesagt; größere Abstände gelten nur für weithin sichtbare Bauwerke wie Türme, große Brücken, Dome oder Berge.
+• Keine Fehltreffer mehr durch normale Orts-, Gemeinde- oder Straßennamen.
