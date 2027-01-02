@@ -116,9 +116,23 @@ fun NavigationView(
         }
     }
 
-    // Compute ETA time (including live traffic jam delay)
-    val etaMillis = System.currentTimeMillis() + (route.effectiveDurationSeconds * 1000).toLong()
+    // Compute live remaining distance, duration & ETA (including live traffic jam delay)
+    val liveRemainingMeters = if (route.geometryPoints.isNotEmpty() && liveLoc != null) {
+        CarNavigationHelper.remainingPolylineMeters(liveLoc, route.geometryPoints)
+    } else {
+        route.totalDistanceMeters.coerceAtLeast(0.0)
+    }
+    val liveBaseRemainingSec = CarNavigationHelper.estimateRemainingSecondsBySteps(
+        route = route,
+        currentStepIndex = safeIndex,
+        currentLoc = liveLoc,
+        fallbackRemainingMeters = liveRemainingMeters
+    )
+    val liveRemainingSeconds = (liveBaseRemainingSec + route.trafficDelaySeconds.coerceAtLeast(0)).coerceAtLeast(0.0)
+    val etaMillis = System.currentTimeMillis() + (liveRemainingSeconds * 1000.0).toLong()
     val etaFormatted = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(etaMillis)) + " Uhr"
+    val liveDurationText = CarNavigationHelper.formatRemainingDuration(liveRemainingSeconds)
+    val liveDistanceText = CarNavigationHelper.formatRemainingDistance(liveRemainingMeters)
 
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Top Guidance Banner (Prominentes Abbiegeschild)
@@ -555,7 +569,7 @@ fun NavigationView(
                         softWrap = false
                     )
                     Text(
-                        text = "${route.formattedDuration} • ${route.formattedDistance}",
+                        text = "$liveDurationText • $liveDistanceText",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
@@ -591,17 +605,11 @@ fun NavigationView(
                 ) {
                     IconButton(
                         onClick = {
-                            val remainingMeters = if (route.geometryPoints.isNotEmpty() && liveLoc != null) {
-                                CarNavigationHelper.remainingPolylineMeters(liveLoc, route.geometryPoints)
-                            } else {
-                                route.totalDistanceMeters
-                            }
-                            val remainingSec = CarNavigationHelper.estimateRemainingSeconds(route, remainingMeters)
                             val destName = route.waypoints.lastOrNull()?.name ?: "meinem Ziel"
                             val shareText = EtaShareFormatter.formatShareMessage(
                                 destinationName = destName,
-                                remainingDistanceMeters = remainingMeters,
-                                remainingSeconds = remainingSec
+                                remainingDistanceMeters = liveRemainingMeters,
+                                remainingSeconds = liveRemainingSeconds
                             )
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"

@@ -1,4 +1,4 @@
-Sichtbarkeit im Touristenmodus deutlich verbessert:
-• Keine Ansagen mehr aus dem Wald heraus oder hinter Lärmschutzwänden und Tunneln – die App prüft jetzt deine Umgebung sowie Wald und Bebauung auf der Sichtlinie.
-• Realistischere Entfernungen: Normale Sehenswürdigkeiten werden nur noch bis ca. 1 km angesagt; größere Abstände gelten nur für weithin sichtbare Bauwerke wie Türme, große Brücken, Dome oder Berge.
-• Keine Fehltreffer mehr durch normale Orts-, Gemeinde- oder Straßennamen.
+Verbesserungen bei Reststrecke & Restzeit:
+• Kontinuierliches Herunterzählen: Die verbleibenden Kilometer zählen während der Fahrt jetzt gleichmäßig und ohne Sprünge herunter – sowohl auf dem Smartphone als auch in Android Auto und in der Benachrichtigung.
+• Live-Werte im Smartphone-Cockpit: Restkilometer, Restzeit und Ankunftszeit aktualisieren sich nun laufend während der Fahrt.
+• Kurz vor dem Ziel: Bei weniger als einer Minute Restzeit steht jetzt übersichtlich „< 1 Minute“.

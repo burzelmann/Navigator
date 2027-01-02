@@ -106,6 +106,78 @@ class CarNavigationHelperTest {
     }
 
     @Test
+    fun remainingPolylineMeters_countsDownMonotonicallyWithoutSawtoothOrVertexJump() {
+        val p1 = LocationPoint(51.7000, 6.3000)
+        val p2 = LocationPoint(51.7100, 6.3000) // ~1.11 km north
+        val p3 = LocationPoint(51.7200, 6.3000) // ~1.11 km further north
+        val fullRoute = listOf(p1, p2, p3)
+        val trimmedRoute = listOf(p2, p3)
+
+        var prev = Double.MAX_VALUE
+        for (step in 0..9) {
+            val t = step * 0.1
+            val loc = LocationPoint(51.7000 + 0.01 * t, 6.3000, bearing = 0f, speedMps = 20f)
+            val rem = CarNavigationHelper.remainingPolylineMeters(loc, fullRoute)
+            assertTrue("Expected strictly decreasing remaining distance at t=$t: prev=$prev, rem=$rem", rem < prev)
+            prev = rem
+        }
+
+        // Crossing p2 from fullRoute into trimmedRoute must be seamless (no sawtooth jump)
+        val justBeforeP2 = LocationPoint(51.7099, 6.3000, bearing = 0f, speedMps = 20f)
+        val justAfterP2 = LocationPoint(51.7101, 6.3000, bearing = 0f, speedMps = 20f)
+        val remBefore = CarNavigationHelper.remainingPolylineMeters(justBeforeP2, fullRoute)
+        val remAfter = CarNavigationHelper.remainingPolylineMeters(justAfterP2, trimmedRoute)
+        assertTrue("Expected small continuous decrease across vertex: before=$remBefore, after=$remAfter", remAfter < remBefore && (remBefore - remAfter) < 35.0)
+    }
+
+    @Test
+    fun remainingPolylineMeters_ignoresSmallLateralGpsJitter() {
+        val p1 = LocationPoint(51.7000, 6.3000)
+        val p2 = LocationPoint(51.7100, 6.3000)
+        val onCenter = LocationPoint(51.7050, 6.3000, bearing = 0f, speedMps = 15f)
+        // ~0.00022 deg lon at 51.7 deg lat is ~15 m east
+        val jitterEast = LocationPoint(51.7050, 6.30022, bearing = 0f, speedMps = 15f)
+        val jitterWest = LocationPoint(51.7050, 6.29978, bearing = 0f, speedMps = 15f)
+
+        val dCenter = CarNavigationHelper.remainingPolylineMeters(onCenter, listOf(p1, p2))
+        val dEast = CarNavigationHelper.remainingPolylineMeters(jitterEast, listOf(p1, p2))
+        val dWest = CarNavigationHelper.remainingPolylineMeters(jitterWest, listOf(p1, p2))
+        assertEquals(dCenter, dEast, 1.0)
+        assertEquals(dCenter, dWest, 1.0)
+    }
+
+    @Test
+    fun remainingPolylineMeters_outAndBackRoute_respectsHeadingDirection() {
+        val a = LocationPoint(51.7000, 6.3000)
+        val b = LocationPoint(51.7100, 6.3000)
+        val outAndBack = listOf(a, b, a)
+        val fullLength = CarNavigationHelper.remainingPolylineMeters(null, outAndBack)
+
+        // Heading north outbound halfway from A to B -> ~75% of full route remains
+        val outboundMid = LocationPoint(51.7050, 6.3000, bearing = 0f, speedMps = 12f)
+        val remOutbound = CarNavigationHelper.remainingPolylineMeters(outboundMid, outAndBack)
+        assertEquals(fullLength * 0.75, remOutbound, 15.0)
+
+        // Heading south returning halfway from B to A -> ~25% of full route remains
+        val returnMid = LocationPoint(51.7050, 6.3000, bearing = 180f, speedMps = 12f)
+        val remReturn = CarNavigationHelper.remainingPolylineMeters(returnMid, outAndBack)
+        assertEquals(fullLength * 0.25, remReturn, 15.0)
+    }
+
+    @Test
+    fun formatRemainingDistanceAndDuration_useGermanFormatting() {
+        assertEquals("0 m", CarNavigationHelper.formatRemainingDistance(0.0))
+        assertEquals("240 m", CarNavigationHelper.formatRemainingDistance(244.0))
+        assertEquals("12,5 km", CarNavigationHelper.formatRemainingDistance(12_450.0))
+        assertEquals("< 1 Minute", CarNavigationHelper.formatRemainingDuration(0.0))
+        assertEquals("< 1 Minute", CarNavigationHelper.formatRemainingDuration(25.0))
+        assertEquals("< 1 Minute", CarNavigationHelper.formatRemainingDuration(59.4))
+        assertEquals("1 Min.", CarNavigationHelper.formatRemainingDuration(60.0))
+        assertEquals("45 Min.", CarNavigationHelper.formatRemainingDuration(45 * 60.0))
+        assertEquals("1 Std. 15 Min.", CarNavigationHelper.formatRemainingDuration(75 * 60.0))
+    }
+
+    @Test
     fun formatSearchSubtitle_includesDistanceWhenGpsAvailable() {
         val current = LocationPoint(51.466, 6.45, name = "Start")
         val dest = LocationPoint(51.466, 6.45, name = "Aldi", address = "Rheurdt, Deutschland")

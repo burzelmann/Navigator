@@ -54,6 +54,7 @@ data class RouteResult(
 
     val formattedDuration: String
         get() {
+            if (effectiveDurationSeconds < 60.0) return "< 1 Minute"
             val minutes = (effectiveDurationSeconds / 60.0).toInt()
             val hours = minutes / 60
             val remainingMins = minutes % 60

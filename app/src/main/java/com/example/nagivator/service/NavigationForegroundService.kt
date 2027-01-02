@@ -292,14 +292,14 @@ class NavigationForegroundService : Service() {
             } else {
                 route.totalDistanceMeters
             }
-            val baseRemainingSec = CarNavigationHelper.estimateRemainingSeconds(route, remainingMeters)
+            val baseRemainingSec = CarNavigationHelper.estimateRemainingSecondsBySteps(
+                route = route,
+                currentStepIndex = safeIdx,
+                currentLoc = currentLoc,
+                fallbackRemainingMeters = remainingMeters
+            )
             val remainingSec = (baseRemainingSec + route.trafficDelaySeconds.coerceAtLeast(0)).coerceAtLeast(0.0)
-            val remainingMin = (remainingSec / 60.0).roundToInt().coerceAtLeast(0)
-            val durationStr = if (remainingMin >= 60) {
-                "${remainingMin / 60} Std. ${remainingMin % 60} Min."
-            } else {
-                "$remainingMin Min."
-            }
+            val durationStr = CarNavigationHelper.formatRemainingDuration(remainingSec)
             val distTotalStr = if (remainingMeters >= 1_000.0) {
                 String.format(Locale.GERMANY, "%.1f km", remainingMeters / 1_000.0)
             } else {

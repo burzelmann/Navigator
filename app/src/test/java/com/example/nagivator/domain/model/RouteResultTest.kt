@@ -47,6 +47,21 @@ class RouteResultTest {
             mode = TravelMode.FOOT
         )
         assertEquals("1 Std. 15 Min.", hoursRoute.formattedDuration)
+
+        val underMinuteRoute = RouteResult(
+            waypoints = emptyList(),
+            geometryPoints = emptyList(),
+            totalDistanceMeters = 250.0,
+            totalDurationSeconds = 45.0,
+            mode = TravelMode.FOOT
+        )
+        assertEquals("< 1 Minute", underMinuteRoute.formattedDuration)
+
+        val zeroRoute = underMinuteRoute.copy(totalDurationSeconds = 0.0)
+        assertEquals("< 1 Minute", zeroRoute.formattedDuration)
+
+        val oneMinuteRoute = underMinuteRoute.copy(totalDurationSeconds = 60.0)
+        assertEquals("1 Min.", oneMinuteRoute.formattedDuration)
     }
 
     @Test

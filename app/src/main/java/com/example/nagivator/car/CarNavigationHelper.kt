@@ -6,7 +6,10 @@ import com.example.nagivator.data.repository.MapColorScheme
 import com.example.nagivator.domain.model.LocationPoint
 import com.example.nagivator.domain.model.RouteResult
 import com.example.nagivator.domain.model.RouteStep
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -97,27 +100,147 @@ object CarNavigationHelper {
         return EARTH_RADIUS_METERS * c
     }
 
+    private data class PolylineProjection(
+        val segmentIndex: Int,
+        val t: Double,
+        val projLat: Double,
+        val projLon: Double,
+        val lateralMeters: Double,
+        val segmentHeadingDeg: Float
+    )
+
+    private fun bearingDegreesBetween(a: LocationPoint, b: LocationPoint): Float {
+        val lat1 = Math.toRadians(a.latitude)
+        val lat2 = Math.toRadians(b.latitude)
+        val dLon = Math.toRadians(b.longitude - a.longitude)
+        val y = sin(dLon) * cos(lat2)
+        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        val raw = Math.toDegrees(atan2(y, x))
+        return ((raw + 360.0) % 360.0).toFloat()
+    }
+
+    private fun smallestAngleDiffDeg(a: Float, b: Float): Float {
+        return abs(((a - b + 540f) % 360f) - 180f)
+    }
+
     /**
-     * Computes the remaining distance in meters along [geometryPoints], optionally starting from [currentLoc].
+     * Projects [loc] orthogonally onto the best-matching segment of [geometryPoints].
+     * On overlapping / out-and-back roads (within 25 m of multiple segments), prefers segments
+     * aligned with the vehicle's heading (when moving >= 2 m/s), then the earliest segment on near-ties.
+     */
+    private fun projectOntoPolyline(
+        loc: LocationPoint,
+        geometryPoints: List<LocationPoint>
+    ): PolylineProjection {
+        val cosLat = cos(Math.toRadians(loc.latitude)).coerceAtLeast(0.01)
+        val projections = ArrayList<PolylineProjection>(geometryPoints.size - 1)
+        var minLateral = Double.MAX_VALUE
+
+        for (i in 0 until geometryPoints.lastIndex) {
+            val a = geometryPoints[i]
+            val b = geometryPoints[i + 1]
+            val bx = (b.longitude - a.longitude) * cosLat
+            val by = b.latitude - a.latitude
+            val px = (loc.longitude - a.longitude) * cosLat
+            val py = loc.latitude - a.latitude
+            val lenSq = bx * bx + by * by
+            val t = if (lenSq > 0.0) {
+                ((px * bx + py * by) / lenSq).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            val projLat = a.latitude + t * by
+            val projLon = a.longitude + t * (b.longitude - a.longitude)
+            val dist = haversineMeters(loc.latitude, loc.longitude, projLat, projLon)
+            if (dist < minLateral) minLateral = dist
+            projections.add(
+                PolylineProjection(
+                    segmentIndex = i,
+                    t = t,
+                    projLat = projLat,
+                    projLon = projLon,
+                    lateralMeters = dist,
+                    segmentHeadingDeg = bearingDegreesBetween(a, b)
+                )
+            )
+        }
+
+        val closeMatches = projections.filter {
+            it.lateralMeters <= minLateral + 25.0 && it.lateralMeters <= 60.0
+        }
+        val candidates = if (closeMatches.size > 1 && loc.speedMps >= 2.0f) {
+            val aligned = closeMatches.filter {
+                smallestAngleDiffDeg(loc.bearing, it.segmentHeadingDeg) <= 90f
+            }
+            aligned.ifEmpty { closeMatches }
+        } else {
+            closeMatches.ifEmpty { projections }
+        }
+
+        val bestLat = candidates.minOf { it.lateralMeters }
+        return candidates.first { it.lateralMeters <= bestLat + 12.0 }
+    }
+
+    /**
+     * Computes the true remaining distance in meters along [geometryPoints], projecting [currentLoc]
+     * orthogonally onto the active road segment so distance counts down monotonically without
+     * sawtooth jumps at route vertices or lateral GPS jitter.
      */
     fun remainingPolylineMeters(
         currentLoc: LocationPoint?,
         geometryPoints: List<LocationPoint>
     ): Double {
         if (geometryPoints.isEmpty()) return 0.0
-        var total = 0.0
-        if (currentLoc != null) {
-            total += haversineMeters(
+        if (currentLoc == null) {
+            var total = 0.0
+            for (i in 0 until geometryPoints.lastIndex) {
+                val p1 = geometryPoints[i]
+                val p2 = geometryPoints[i + 1]
+                total += haversineMeters(p1.latitude, p1.longitude, p2.latitude, p2.longitude)
+            }
+            return total
+        }
+        if (geometryPoints.size == 1) {
+            return haversineMeters(
                 currentLoc.latitude, currentLoc.longitude,
                 geometryPoints[0].latitude, geometryPoints[0].longitude
             )
         }
-        for (i in 0 until geometryPoints.size - 1) {
+
+        val proj = projectOntoPolyline(currentLoc, geometryPoints)
+        val segEnd = geometryPoints[proj.segmentIndex + 1]
+        var total = haversineMeters(proj.projLat, proj.projLon, segEnd.latitude, segEnd.longitude)
+        for (i in (proj.segmentIndex + 1) until geometryPoints.lastIndex) {
             val p1 = geometryPoints[i]
             val p2 = geometryPoints[i + 1]
             total += haversineMeters(p1.latitude, p1.longitude, p2.latitude, p2.longitude)
         }
-        return total
+        // Only add lateral offset when genuinely off-route (> 50 m) so normal GPS jitter never flutters
+        if (proj.lateralMeters > 50.0) {
+            total += proj.lateralMeters
+        }
+        return total.coerceAtLeast(0.0)
+    }
+
+    fun formatRemainingDistance(meters: Double): String {
+        val safe = meters.coerceAtLeast(0.0)
+        return if (safe < 1_000.0) {
+            val rounded = ((safe / 10.0).roundToInt() * 10).coerceAtLeast(0)
+            "$rounded m"
+        } else {
+            String.format(Locale.GERMANY, "%.1f km", safe / 1_000.0)
+        }
+    }
+
+    fun formatRemainingDuration(seconds: Double): String {
+        val safeSeconds = seconds.coerceAtLeast(0.0)
+        if (safeSeconds < 60.0) return "< 1 Minute"
+        val mins = (safeSeconds / 60.0).roundToInt().coerceAtLeast(1)
+        return if (mins >= 60) {
+            "${mins / 60} Std. ${mins % 60} Min."
+        } else {
+            "$mins Min."
+        }
     }
 
     /**
@@ -147,7 +270,10 @@ object CarNavigationHelper {
         if (steps.isEmpty()) return estimateRemainingSeconds(route, fallbackRemainingMeters)
         val totalStepDur = steps.sumOf { it.durationSeconds.coerceAtLeast(0.0) }
         val totalStepDist = steps.sumOf { it.distanceMeters.coerceAtLeast(0.0) }
-        if (totalStepDur <= 1.0 || totalStepDist <= 1.0) {
+        if (totalStepDur <= 1.0 ||
+            totalStepDist <= 1.0 ||
+            (route.totalDistanceMeters > 100.0 && totalStepDist < route.totalDistanceMeters * 0.5)
+        ) {
             return estimateRemainingSeconds(route, fallbackRemainingMeters)
         }
 

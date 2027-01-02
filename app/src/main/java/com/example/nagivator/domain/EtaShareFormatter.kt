@@ -26,6 +26,10 @@ object EtaShareFormatter {
             "${remainingDistanceMeters.roundToInt().coerceAtLeast(0)} m"
         }
 
+        if (remainingSeconds < 60.0) {
+            return "Ich bin unterwegs nach $cleanDest und komme voraussichtlich um $etaStr Uhr an (noch $distStr, < 1 Minute)."
+        }
+
         val totalMinutes = (remainingSeconds / 60.0).roundToInt().coerceAtLeast(1)
         val durationStr = if (totalMinutes >= 60) {
             val h = totalMinutes / 60
